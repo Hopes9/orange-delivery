@@ -152,6 +152,7 @@ export class Routes {
 }
 
 // ---- Movement ----
+const JAM_FROM = 6, JAM_RISE = 24, JAM_FALL = 15; // ticks: a short stop at a junction is no jam
 const SLIDE_KEEP = 0.62; // share of the slide that is left after a tick
 /** The next slide of the load, from -1 at the tailgate to 1 at the cab. `gain` is the change of speed in cells per move. */
 export const nextSlide = (slide: number, gain: number): number => {
@@ -473,6 +474,27 @@ export function drawPennants(ctx: Ctx, { time, calm }: Env): void {
  * The shadow in map space. `height` is 1 on a motorway: there it lies twice as far from the wheels.
  * `light` is the offset of a shadow for an object of height 1.
  */
+/** How stuck every truck is, from 0 to 1. It rises while the core lets a truck wait and falls when it drives again. */
+export class JamMemory {
+  private heat = new Map<number, number>();
+  private tick = -1;
+
+  observe(obs: Observation): void {
+    const passed = obs.tick - this.tick;
+    if (passed === 0) return;
+    const live = passed > 0 && passed <= 20, old = this.heat;
+    this.tick = obs.tick;
+    this.heat = new Map();
+    for (const { id, status, waiting } of obs.cars) {
+      if (status === "home") continue;
+      const now = clamp((waiting - JAM_FROM) / JAM_RISE, 0, 1), heat = live ? Math.max(now, (old.get(id) ?? 0) - passed / JAM_FALL) : now;
+      if (heat > 0) this.heat.set(id, heat);
+    }
+  }
+
+  at(carId: number): number { return this.heat.get(carId) ?? 0; }
+}
+
 export function drawTruckShadow(ctx: Ctx, pose: Pose, height: number, light: Point): void {
   const { length, width } = TRUCK, far = 0.17 * (1 + height * 0.8);
   ctx.save();

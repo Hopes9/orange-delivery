@@ -7,20 +7,20 @@ import type { View } from "./detail/camera.ts";
 import { drawFarmLife, drawFarms, drawNewFarms } from "./detail/farms.ts";
 import { drawJuiceCrates, drawMarketAlerts, drawMarketRoofs, paintMarket, paintWorks } from "./detail/markets.ts";
 import {
-  cast, castDot, CREAM, DANGER, DECK_EDGE, DECK_LIT, font, HOURS, INK, JOINT, LAND, MOTORWAY, orange, PAINT, PAVING, ROAD, ROAD_LIT, shadeColor, shadows,
+  cast, castDot, CREAM, DANGER, DECK_EDGE, DECK_LIT, font, HOURS, INK, JAM, JOINT, LAND, MOTORWAY, orange, PAINT, PAVING, ROAD, ROAD_LIT, shadeColor, shadows,
   slab, VERGE, WARN, WOOD, WOOD_DARK, WOOD_LIT,
 } from "./detail/look.ts";
 import { PixelRatio } from "./detail/mobile.ts";
 import { drawBushes, drawFields, drawTrails, groundKey } from "./detail/nature.ts";
 import { coverNewRoads, drawRoadDetails, drawRoadMarks, drawTrafficLamps } from "./detail/roads.ts";
-import { bendCab, drawCabDetails, drawLoad, drawPennants, drawTruckShadow } from "./detail/trucks.ts";
+import { bendCab, JamMemory, drawCabDetails, drawLoad, drawPennants, drawTruckShadow } from "./detail/trucks.ts";
 import type { TruckLook } from "./detail/trucks.ts";
 import { beamGradient, beamLook, shadowOffset, shadowStep } from "./detail/weather.ts";
 import { FLIGHT_MS } from "./effects.ts";
 import type { Effects } from "./effects.ts";
 import { DANGER_TICKS, WARN_TICKS } from "./events.ts";
 import {
-  blockBox, distanceToMotorway, key, lotBox, middle, motorwayBadge, motorwayControl, onCurve, pinLimit, pinSlots, RoadGraph, samePoint, TRUCK,
+  blockBox, distanceToMotorway, key, LANE, lotBox, middle, motorwayBadge, motorwayControl, onCurve, pinLimit, pinSlots, RoadGraph, samePoint, TRUCK,
 } from "./geometry.ts";
 import type { Box, Pose } from "./geometry.ts";
 import { makeEnv } from "./life.ts";
@@ -31,7 +31,7 @@ import { drawLand, shadeOutside } from "./terrain.ts";
 type Ctx = CanvasRenderingContext2D;
 
 export const ROAD_WIDTH = 0.61, KERB_WIDTH = 0.66, VERGE_WIDTH = 0.76; // parallel diagonal roads are 0.71 apart, a strip of sand stays between them
-const MOTORWAY_WIDTH = 0.62;
+const MOTORWAY_WIDTH = 0.6; // two lanes of trucks, no more
 export { CREAM, INK, MOTORWAY, ROAD, VERGE as BORDER }; // the asphalt is darker than any land, a motorway stands between the two
 const PLUM = "#4a2a2e"; // the plate of an order that has a truck
 
@@ -78,12 +78,15 @@ const towards = (from: Point, to: Point, distance: number): Point => {
   return { x: from.x + (to.x - from.x) / length * distance, y: from.y + (to.y - from.y) / length * distance };
 };
 
-/** Driveways lead into a building. Corners fill the slivers of land inside 3 roads that form a small triangle. */
-export interface RoadPaths { roads: Path2D; driveways: Path2D; corners: Path2D }
+/**
+ * Driveways lead into a building. Corners fill the slivers of land inside 3 roads that form a small triangle, and the squares
+ * between 4 cells. Dashes are the middle of the roads outside of junctions.
+ */
+export interface RoadPaths { roads: Path2D; driveways: Path2D; corners: Path2D; dashes: Path2D }
 
 /** A curve through cells with 2 links. At junctions one arm per link and a rounded corner between neighbouring arms. */
 export function roadPaths(obs: Observation, graph: RoadGraph): RoadPaths {
-  const paths = { roads: new Path2D(), driveways: new Path2D(), corners: new Path2D() };
+  const paths = { roads: new Path2D(), driveways: new Path2D(), corners: new Path2D(), dashes: new Path2D() };
   const entrances = new Set(obs.buildings.map((b) => key(b.pos)));
   const objects = new Set([...entrances, ...obs.houses.map((h) => key(h.pos))]);
   for (const [name, links] of graph.links) {
@@ -96,13 +99,14 @@ export function roadPaths(obs: Observation, graph: RoadGraph): RoadPaths {
     };
     const pathTo = (a: Point): Path2D => (entrances.has(name) || entrances.has(key(a)) ? paths.driveways : paths.roads);
     if (links.length === 2 && graph.through(cell, links[0])) {
-      curve(links.some((a) => entrances.has(key(a))) ? paths.driveways : paths.roads, links[0], links[1]);
+      const drive = links.some((a) => entrances.has(key(a)));
+      curve(drive ? paths.driveways : paths.roads, links[0], links[1]);
+      if (!drive) curve(paths.dashes, links[0], links[1]);
       continue;
     }
     for (const a of links) {
       const end = middle(cell, a), path = pathTo(a);
-      path.moveTo(x, y);
-      path.lineTo(end.x, end.y);
+      for (const p of links.length < 3 && path === paths.roads ? [path, paths.dashes] : [path]) { p.moveTo(x, y); p.lineTo(end.x, end.y); }
     }
     if (objects.has(name) || links.length < 2) continue;
     const arms = links.map((a) => ({ a, angle: Math.atan2(a.y - y, a.x - x) })).sort((p, q) => p.angle - q.angle);
@@ -126,6 +130,11 @@ export function roadPaths(obs: Observation, graph: RoadGraph): RoadPaths {
       paths.corners.quadraticCurveTo(c.x, c.y, end.x, end.y);
       paths.corners.lineTo(b.x, b.y);
     }
+  }
+  const linked = (a: Point, b: Point): boolean => graph.neighbours(a).some((p) => samePoint(p, b));
+  for (const { x, y } of obs.roads) {
+    const right = { x: x + 1, y }, down = { x, y: y + 1 }, far = { x: x + 1, y: y + 1 };
+    if (linked({ x, y }, right) && linked({ x, y }, down) && linked(right, far) && linked(down, far)) paths.corners.rect(x, y, 1, 1);
   }
   for (const p of obs.roads) { // a cell without links is a round spot
     if (!graph.links.has(key(p))) { paths.roads.moveTo(p.x, p.y); paths.roads.lineTo(p.x, p.y + 0.001); }
@@ -258,7 +267,7 @@ function drawGround(ctx: Ctx, obs: Observation, graph: RoadGraph, growing: Growi
   drawTrails(ctx, obs, env);
   life.nature.shoreline(ctx, obs, env);
   drawBushes(ctx, obs, env, "grid");
-  const { roads, driveways, corners } = roadPaths(obs, graph);
+  const { roads, driveways, corners, dashes } = roadPaths(obs, graph);
   for (const [width, color] of [[VERGE_WIDTH + 0.1, "rgba(196,170,104,.5)"], [VERGE_WIDTH, VERGE]] as const) for (const path of [driveways, roads]) strokeRoads(ctx, path, width, color);
   drawLots(ctx, obs, graph);
   strokeRoads(ctx, driveways, KERB_WIDTH, ROAD_LIT);
@@ -274,7 +283,7 @@ function drawGround(ctx: Ctx, obs: Observation, graph: RoadGraph, growing: Growi
   ctx.setLineDash([0.16, 0.2]);
   ctx.lineWidth = 0.03;
   ctx.strokeStyle = "rgba(255,232,190,.4)";
-  ctx.stroke(roads);
+  ctx.stroke(dashes);
   ctx.setLineDash([]);
   if (stage2) drawBridges(ctx, obs, stage2, shadow);
   for (const { at } of rings) drawRoundabout(ctx, at);
@@ -311,10 +320,10 @@ function drawLight(ctx: Ctx, at: Point, share = 1): void {
 const BLOCK_DEPTH = 0.13; // height of the visible side of a block
 const blockCentre = (b: Building): Point => { const { x, y, w, h } = blockBox(b); return { x: x + w / 2, y: y + h / 2 }; };
 
-export function drawObjects(ctx: Ctx, obs: Observation, growing: Growing, newFarms: ReadonlySet<number>, env: Env): void {
+/** Farms and markets. They stand on the ground, under the decks of the motorways. */
+export function drawObjects(ctx: Ctx, obs: Observation, newFarms: ReadonlySet<number>, env: Env): void {
   drawFarms(ctx, obs, newFarms, lightOf(env));
   for (const b of obs.buildings) if (b.kind === "circle") paintWorks(ctx, b); else paintMarket(ctx, b);
-  for (const { at, item } of obs.stage2?.controls ?? []) if (item === "light" && !growing.has(`light ${key(at)}`)) drawLight(ctx, at);
 }
 
 const HOLE = "rgba(44,20,38,.66)"; // a free place
@@ -436,17 +445,71 @@ export function label(ctx: Ctx, text: string, x: number, y: number, size: number
 }
 
 // ---- Motorways ----
-const FADED = 0.25; // opacity of a motorway that shows what is below it
-const UNROLL = 0.75; // the part of its animation in which the deck grows, then its sign appears
+const FADED = 0.25;    // opacity of a motorway that shows what is below it
+const PLANNING = 0.42; // of all motorways while the player builds
+const SURFACE = 0.8;   // the roadway lets a little of the roads and trucks below through, its rails do not
+const UNROLL = 0.75;   // the part of its animation in which the deck grows, then its sign appears
 
-function drawMotorway(ctx: Ctx, obs: Observation, m: Motorway, opacity: number, light: Point, share = 1): void {
-  const control = motorwayControl(m.from, m.to, obs.width, obs.height), u = easeOut(share / UNROLL);
+/** A motorway as it is drawn. The order of the decks is their height: the last one lies on top. */
+interface Deck {
+  m: Motorway; control: Point;
+  samples: { x: number; y: number; angle: number }[];
+  signs: { at: Point; color: Color; r: number }[]; // marks of buildings that this deck hides and no higher one
+}
+
+export function readDecks(obs: Observation): Deck[] {
+  const decks = (obs.stage2?.motorways ?? []).map((m): Deck => {
+    const control = motorwayControl(m.from, m.to, obs.width, obs.height);
+    return { m, control, signs: [], samples: Array.from({ length: 49 }, (_, i) => { const { x, y, dx, dy } = onCurve(m.from, control, m.to, i / 48); return { x, y, angle: Math.atan2(dy, dx) }; }) };
+  });
+  const marks = [...obs.houses.map(({ pos, color }) => ({ at: { x: pos.x, y: pos.y - 0.03 }, color, r: 0.24 })), ...obs.buildings.map((b) => {
+    const { mark: at } = pinSlots(b, BLOCK_DEPTH);
+    return { at, color: b.color, r: 0.32 };
+  })];
+  for (const sign of marks) {
+    const top = decks.findLast(({ m, control }) => distanceToMotorway(sign.at, m, control) < MOTORWAY_WIDTH / 2 + sign.r * 0.9);
+    top?.signs.push(sign);
+  }
+  return decks;
+}
+
+/** How far a truck is from the lane of a deck in cells, with its turn against the lane added. */
+function misfit({ samples }: Deck, { x, y, angle = 0 }: Pose): number {
+  let far = Infinity, near = samples[0];
+  for (const p of samples) { const d = Math.hypot(p.x - x, p.y - y); if (d < far) { far = d; near = p; } }
+  const c = Math.cos(near.angle), s = Math.sin(near.angle), way = Math.cos(angle - near.angle) < 0 ? -1 : 1;
+  const ahead = (x - near.x) * c + (y - near.y) * s, aside = (y - near.y) * c - (x - near.x) * s;
+  return Math.max(0, Math.abs(ahead) - 0.4) + Math.abs(aside - way * LANE) + Math.abs(Math.sin(angle - near.angle));
+}
+
+/** The index of the deck under a truck. A known deck counts first while it fits, so a truck never changes over at a crossing. */
+export function deckOf(decks: Deck[], pose: Pose, known: (number | undefined)[]): number {
+  for (const id of known) {
+    const i = decks.findIndex((deck) => deck.m.id === id);
+    if (i >= 0 && misfit(decks[i], pose) < 0.3) return i;
+  }
+  const all = decks.map((deck) => misfit(deck, pose));
+  return all.indexOf(Math.min(...all));
+}
+
+function drawMotorway(ctx: Ctx, { m, control, signs }: Deck, opacity: number, light: Point, share = 1): void {
+  const u = easeOut(share / UNROLL);
   if (share === 1 || calm()) drawDeck(ctx, m, control, share === 1 ? opacity : u * opacity, light);
   else { // the part of the curve up to `u` is a curve too
     const part = { x: m.from.x + (control.x - m.from.x) * u, y: m.from.y + (control.y - m.from.y) * u };
     drawDeck(ctx, { from: m.from, to: onCurve(m.from, control, m.to, Math.max(0.02, u)) }, part, opacity, light);
   }
-  for (const end of share < UNROLL ? [m.from] : [m.from, m.to]) {
+  if (share < 1) return;
+  for (const { at, color, r } of signs) { // the sign of a hidden building is painted on the deck, trucks drive over it
+    disc(ctx, at, r + 0.055, PAINT[color].top);
+    disc(ctx, at, r, CREAM);
+    mark(ctx, color, at.x, at.y + (color === "green" ? 0.02 : 0), r * 0.58, PAINT[color].side);
+  }
+}
+
+/** The ends of the motorways lie on the road. Trucks drive over them. */
+function drawRamps(ctx: Ctx, obs: Observation, effects: Effects | undefined, now: number): void {
+  for (const m of obs.stage2?.motorways ?? []) for (const end of (effects?.share("motorway", m.id, now) ?? 1) < UNROLL ? [m.from] : [m.from, m.to]) {
     if (obs.stage2!.controls.some((c) => samePoint(c.at, end))) continue; // the control stays visible
     disc(ctx, { x: end.x + 0.03, y: end.y + 0.03 }, 0.24, shadeColor(0.45));
     disc(ctx, end, 0.23, DECK_LIT);
@@ -455,38 +518,46 @@ function drawMotorway(ctx: Ctx, obs: Observation, m: Motorway, opacity: number, 
   }
 }
 
-/** The deck of a motorway. With `light` it throws a shadow, unless it is translucent. */
+/** A line beside a curve, `side` cells to its right. */
+function besides(from: Point, control: Point, to: Point, side: number): Path2D {
+  const path = new Path2D();
+  for (let i = 0; i <= 32; i++) { const { x, y, dx, dy } = onCurve(from, control, to, i / 32), l = Math.hypot(dx, dy) || 1; path.lineTo(x - dy / l * side, y + dx / l * side); }
+  return path;
+}
+
+/** The deck of a motorway: a pale roadway between two rails. With `light` it throws a shadow, unless it is translucent. */
 export function drawDeck(ctx: Ctx, { from, to }: { from: Point; to: Point }, control: Point, opacity: number, light?: Point): void {
   const fade = Math.min(0.35, 0.9 / Math.hypot(to.x - from.x, to.y - from.y));
   const curve = new Path2D();
   curve.moveTo(from.x, from.y);
   curve.quadraticCurveTo(control.x, control.y, to.x, to.y);
-  const stroke = (color: string, width: number): void => { // the ends rise out of the road
+  const stroke = (color: string, width: number, path = curve): void => { // the ends rise out of the road
     const gradient = ctx.createLinearGradient(from.x, from.y, to.x, to.y);
     for (const [stop, end] of [[0, true], [fade, false], [1 - fade, false], [1, true]] as const) {
       gradient.addColorStop(stop, end ? `${color}00` : color);
     }
     ctx.strokeStyle = gradient;
     ctx.lineWidth = width;
-    ctx.stroke(curve);
+    ctx.stroke(path);
   };
   ctx.save();
   ctx.lineCap = "butt";
   if (light && opacity === 1) { // two strokes make the edge of the shadow soft
     ctx.save();
     ctx.translate(light.x * 0.42, light.y * 0.42);
-    ctx.globalAlpha = 0.2;
-    for (const width of [0.66, 0.5]) stroke("#2a183c", width);
+    ctx.globalAlpha = 0.14;
+    for (const width of [0.64, 0.48]) stroke("#2a183c", width);
     ctx.restore();
   }
-  ctx.globalAlpha = opacity;
-  stroke(DECK_EDGE, MOTORWAY_WIDTH + 0.11);
-  ctx.translate(-0.016, -0.02);
-  stroke(DECK_LIT, MOTORWAY_WIDTH + 0.06); // the rail in the sun
-  ctx.translate(0.028, 0.034);
+  ctx.globalAlpha = opacity * SURFACE;
   stroke(MOTORWAY, MOTORWAY_WIDTH);
+  ctx.globalAlpha = opacity;
+  const half = MOTORWAY_WIDTH / 2, sunny = (to.x - from.x) * 0.5 - (to.y - from.y) * 0.8 > 0 ? -1 : 1; // the rail that looks to the sun
+  stroke(DECK_EDGE, 0.05, besides(from, control, to, -sunny * (half + 0.02)));
+  stroke(DECK_EDGE, 0.03, besides(from, control, to, sunny * (half + 0.045)));
+  stroke("#f3e0bd", 0.045, besides(from, control, to, sunny * (half + 0.01)));
   ctx.setLineDash([0.22, 0.3]);
-  stroke("#dcbf9e", 0.03);
+  stroke("#e8cfae", 0.03);
   ctx.restore();
 }
 
@@ -513,32 +584,47 @@ export interface PlacedCar {
   lit: boolean;     // no light under the roof of a house
   braking: boolean; // it waits for a place on the road
   height: number;   // from 0 on the ground to 1 on a motorway
+  jam: number;      // from 0 to 1, how long it has been stuck
   bend: number;     // how far the cab turns ahead of the bed
   fade: number;     // 1, falls to 0 when the core took the truck away
   look: TruckLook;
   flagged: boolean; veteran: boolean;
 }
 
+/** Trucks of one height. All shadows and beams lie under all trucks, so no beam washes out the truck in front. */
+export function drawTrucks(ctx: Ctx, cars: PlacedCar[], beam: CanvasGradient, env: Env): void {
+  if (cars.length === 0) return;
+  const light = lightOf(env), { end, spread } = beamLook(env.weekPart), k = TRUCK.length / 0.66;
+  ctx.save();
+  for (const { pose, height, fade } of cars) { ctx.globalAlpha = fade; drawTruckShadow(ctx, pose, height, light); }
+  ctx.fillStyle = beam;
+  for (const { pose, lit, fade } of cars) {
+    if (!lit) continue;
+    const c = Math.cos(pose.angle ?? 0) * k, s = Math.sin(pose.angle ?? 0) * k;
+    ctx.save();
+    ctx.globalAlpha = fade;
+    ctx.transform(c, s, -s, c, pose.x, pose.y);
+    ctx.beginPath();
+    ctx.moveTo(0.3, -0.1);
+    ctx.lineTo(end, -spread);
+    ctx.lineTo(end, spread);
+    ctx.lineTo(0.3, 0.1);
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.restore();
+  for (const car of cars) drawTruck(ctx, car, env);
+}
+
 /** A truck that drives to the right: an open bed behind, a cab with a windshield in front. */
-export function drawTruck(ctx: Ctx, { id, color, pose, loaded, lit, braking, height, bend, fade, look, flagged, veteran }: PlacedCar, beam: CanvasGradient, env: Env): void {
+function drawTruck(ctx: Ctx, { id, color, pose, loaded, braking, bend, fade, look, flagged, veteran }: PlacedCar, env: Env): void {
   const c = Math.cos(pose.angle ?? 0), s = Math.sin(pose.angle ?? 0);
   const length = 0.66, width = 0.304, back = -length / 2, side = -width / 2, front = length / 2;
   const { truck: top, lit: sunny, side: shade } = PAINT[color];
   ctx.save();
   ctx.globalAlpha = fade;
-  drawTruckShadow(ctx, pose, height, lightOf(env));
   ctx.transform(c, s, -s, c, pose.x, pose.y);
   ctx.scale(TRUCK.length / length, TRUCK.width / width); // the numbers below and in detail/trucks.ts belong to this larger drawing
-  if (lit) {
-    const { end, spread } = beamLook(env.weekPart);
-    ctx.beginPath();
-    ctx.moveTo(front - 0.03, -0.1);
-    ctx.lineTo(end, -spread);
-    ctx.lineTo(end, spread);
-    ctx.lineTo(front - 0.03, 0.1);
-    ctx.fillStyle = beam;
-    ctx.fill();
-  }
   if (braking) for (const y of [-0.1, 0.1]) disc(ctx, { x: back, y }, 0.08, "rgba(255,60,40,.55)");
   box(ctx, { x: back, y: side, w: bend === 0 ? length : 0.48, h: width }, 0.06, INK, 0.012); // the dark edge parts it from every ground
   const bed = { x: back, y: side, w: 0.41, h: width };
@@ -567,6 +653,26 @@ export function drawTruck(ctx: Ctx, { id, color, pose, loaded, lit, braking, hei
   ctx.restore();
 }
 
+/** The road under trucks that are stuck glows. Trucks in a row make one band, so a jam is seen from far away. */
+function drawJam(ctx: Ctx, cars: PlacedCar[]): void {
+  let glow: CanvasGradient | null = null;
+  for (const { pose, jam } of cars) {
+    if (jam === 0) continue;
+    if (!glow) {
+      glow = ctx.createRadialGradient(0, 0, 0.1, 0, 0, 0.62);
+      for (const [at, alpha] of [[0, 0.95], [0.55, 0.72], [1, 0]]) glow.addColorStop(at, `rgba(${JAM},${alpha})`);
+    }
+    ctx.save();
+    ctx.globalAlpha = jam;
+    ctx.translate(pose.x, pose.y);
+    ctx.rotate(pose.angle ?? 0);
+    ctx.scale(1.15, 0.72);
+    ctx.fillStyle = glow;
+    ctx.fillRect(-0.62, -0.62, 1.24, 1.24);
+    ctx.restore();
+  }
+}
+
 /** Where the load lies on a truck. */
 const loadPoint = ({ x, y, angle }: Pose): Point => ({ x: x - 0.115 * Math.cos(angle ?? 0), y: y - 0.115 * Math.sin(angle ?? 0) });
 
@@ -578,6 +684,7 @@ export interface DrawOptions {
   beat?: number; // from 0 to 1 once a second while the clock runs
   paused?: boolean; // the land loses a third of its color, the orders keep it
   faded?: ReadonlySet<number>; // ids of motorways to draw translucent
+  building?: boolean; // the player draws a road or places something: all motorways turn translucent
   overlay?: (ctx: Ctx, env: Env) => void; // drawn last, in cell units
 }
 
@@ -612,13 +719,17 @@ export class Renderer {
   private readonly land = new Layer();
   private ground = new Layer();
   private readonly objects = new Layer();
-  private readonly flyover = new Layer();
   private oldGround = new Layer(); // the ground before the last road was laid
   private readonly moved = new Layer(); // the land and the old ground in the view of now, while the view moves
   private laying: object | null = null; // the road that `oldGround` belongs to
   private lastObs: Observation | null = null;
   private graph!: RoadGraph;
-  private keys = { land: "", ground: "", objects: "", flyover: "" };
+  private decks: Deck[] = [];
+  private readonly jam = new JamMemory();
+  private readonly rides = new Map<number, number>(); // car id -> its last motorway
+  private readonly opacity = new Map<number, number>(); // motorway id -> what is drawn now
+  private drawnAt = 0;
+  private keys = { land: "", ground: "", objects: "" };
   private fixed = new Set<string>(); // cells of houses and of entrances
   private readonly loads = new Map<number, Point>(); // car id -> the load of the truck in the last drawing
   private dpr = 1;
@@ -631,17 +742,17 @@ export class Renderer {
   /**
    * `history` holds up to 4 consecutive ticks, newest last. `t` is the part of the last tick already shown.
    */
-  draw(history: Observation[], t: number, { life, now = 0, time = 0, effects, beat = 0, paused = false, faded = new Set(), overlay }: DrawOptions): void {
+  draw(history: Observation[], t: number, { life, now = 0, time = 0, effects, beat = 0, paused = false, faded = new Set(), building = false, overlay }: DrawOptions): void {
     const obs = history[history.length - 1];
     if (!this.fit(obs, now)) return;
     const { canvas, view: { cell, x, y } } = this;
     const env = makeEnv(obs.tick - 1 + t, time, now / 1000, { x: -x / cell, y: -y / cell, w: canvas.width / cell, h: canvas.height / cell });
     const growing: Growing = new Set(effects?.growing(now));
-    this.updateLayers(obs, faded, growing, env, life, now);
+    this.updateLayers(obs, growing, env, life, now);
 
     const ctx = canvas.getContext("2d")!;
     const layer = (it: Layer): void => { this.place(ctx, it); this.project(ctx); };
-    const controls = obs.stage2?.controls ?? [], motorways = obs.stage2?.motorways ?? [], light = lightOf(env);
+    const controls = obs.stage2?.controls ?? [], light = lightOf(env);
     const { low, high } = this.placeCars(history, t, env, life);
     life.nature.update(obs, env, env.now);
     life.weather.update(obs, env, low.map((car) => car.pose));
@@ -666,31 +777,36 @@ export class Renderer {
     life.nature.below(ctx, obs, env);
     life.weather.below(ctx, obs, env);
     life.trucks.drawDust(ctx, env);
+    drawRamps(ctx, obs, effects, now);
+    drawJam(ctx, low);
     const beam = beamGradient(ctx, env.weekPart);
-    for (const car of low) drawTruck(ctx, car, beam, env);
+    drawTrucks(ctx, low, beam, env);
     life.nature.above(ctx, obs, env);
     life.weather.above(ctx, obs, env);
 
-    // Motorways.
-    if (motorways.length > 0) layer(this.flyover);
-    for (const m of motorways) {
-      const share = effects?.share("motorway", m.id, now) ?? null;
-      if (share !== null) drawMotorway(ctx, obs, m, faded.has(m.id) ? FADED : 1, light, share);
-    }
-    drawBadges(ctx, obs, faded, effects, now);
-    for (const car of high) drawTruck(ctx, car, beam, env);
-    life.trucks.drawLooseLeaves(ctx, env);
-
-    // Farms, markets and orders cover the motorways, a truck on the deck passes behind them.
+    // Farms and markets hide the trucks that drive in.
     layer(this.objects);
-    for (const { at, item } of controls) {
-      const share = item === "light" ? effects?.share("light", key(at), now) ?? null : null;
-      if (share !== null) drawLight(ctx, at, calm() ? 0.999 : share);
-    }
-    drawTrafficLamps(ctx, obs, env, life.roads, growing);
     drawMarketRoofs(ctx, obs, env, life.markets);
     drawNewFarms(ctx, obs, env, life.farms);
     drawFarmLife(ctx, obs, env, life.farms);
+
+    // Motorways lie above everything that stands on the ground. Each deck carries its own trucks, and a higher deck hides them.
+    this.decks.forEach((deck, i) => {
+      const { id } = deck.m;
+      drawMotorway(ctx, deck, this.fadeTo(id, faded.has(id) ? FADED : building ? PLANNING : 1, now), light, effects?.share("motorway", id, now) ?? 1);
+      drawJam(ctx, high[i]);
+      drawTrucks(ctx, high[i], beam, env);
+    });
+    this.drawnAt = now;
+    life.trucks.drawLooseLeaves(ctx, env);
+
+    // Signs.
+    drawBadges(ctx, obs, faded, effects, now);
+    for (const { at, item } of controls) {
+      const share = item === "light" ? effects?.share("light", key(at), now) ?? 1 : null;
+      if (share !== null) drawLight(ctx, at, calm() && share < 1 ? 0.999 : share);
+    }
+    drawTrafficLamps(ctx, obs, env, life.roads, growing);
     if (paused) this.pale(ctx);
 
     // What the player has to read. It keeps its colors on pause.
@@ -703,6 +819,21 @@ export class Renderer {
     drawMarketAlerts(ctx, obs, env, life.markets);
     if (effects) drawRings(ctx, obs, effects, now);
     overlay?.(ctx, env);
+  }
+
+  private onDeck(carId: number, pose: Pose, now: number | undefined): number {
+    const i = deckOf(this.decks, pose, [now, this.rides.get(carId)]);
+    this.rides.set(carId, this.decks[i].m.id);
+    return i;
+  }
+
+  /** The opacity of a motorway goes to its new value in a fifth of a second. */
+  private fadeTo(id: number, goal: number, now: number): number {
+    const old = this.opacity.get(id) ?? goal, step = calm() ? 1 : Math.max(0, now - this.drawnAt) / 200;
+    const value = Math.abs(goal - old) <= step ? goal : old + Math.sign(goal - old) * step;
+    if (value !== goal) this.stale = true;
+    this.opacity.set(id, value);
+    return value;
   }
 
   /** The place of the load of a truck in the last drawing, null if the truck was not drawn. */
@@ -805,16 +936,17 @@ export class Renderer {
     const ground = JSON.stringify([width, height, stage2?.map, houses, lots, stage2?.controls, stage2?.motorways, stage2?.bridges, obs.roads, obs.edges]);
     if (ground !== this.keys.ground) {
       this.graph = new RoadGraph(obs);
+      this.decks = readDecks(obs);
       this.fixed = new Set([...houses, ...buildings].map((o) => key(o.pos)));
     }
     this.keys = {
       land: JSON.stringify([width, height, stage2?.map, stage2?.water.length]), ground,
-      objects: JSON.stringify([houses, lots, stage2?.controls]), flyover: JSON.stringify([width, height, stage2?.motorways, stage2?.controls]),
+      objects: JSON.stringify([houses, lots]),
     };
   }
 
   /** Repaints the layers whose content changed. A new light, 4 times a week, and a new view may wait: one layer in each frame. */
-  private updateLayers(obs: Observation, faded: ReadonlySet<number>, growing: Growing, env: Env, life: Life, now: number): void {
+  private updateLayers(obs: Observation, growing: Growing, env: Env, life: Life, now: number): void {
     this.readMap(obs);
     const { keys } = this, hour = String(shadowStep(env)), newFarms = life.farms.newFarms(env.now), still = now - this.movedAt >= SETTLE_MS;
     const only = (kind: string): string => [...growing].filter((name) => name.startsWith(kind)).join();
@@ -839,29 +971,26 @@ export class Renderer {
       if (laying) { [this.ground, this.oldGround] = [this.oldGround, this.ground]; this.ground.shape = ""; }
     }
     update(this.ground, keys.ground + only("roundabout"), hour, (ctx) => drawGround(ctx, obs, this.graph, growing, env, life));
-    update(this.objects, `${keys.objects}${only("light")} new ${[...newFarms].join()}`, hour, (ctx) => drawObjects(ctx, obs, growing, newFarms, env));
-    update(this.flyover, `${keys.flyover}${only("motorway")} faded ${[...faded].join()}`, hour, (ctx) => {
-      for (const m of obs.stage2?.motorways ?? []) if (!growing.has(`motorway ${m.id}`)) drawMotorway(ctx, obs, m, faded.has(m.id) ? FADED : 1, lightOf(env));
-    });
+    update(this.objects, `${keys.objects} new ${[...newFarms].join()}`, hour, (ctx) => drawObjects(ctx, obs, newFarms, env));
   }
 
-  /** Cars on a motorway or on the cell of its end are drawn above it, the rest below. */
-  private placeCars(history: Observation[], t: number, env: Env, life: Life): { low: PlacedCar[]; high: PlacedCar[] } {
+  /** `low` drives on the ground, `high` holds the trucks of every deck. A truck changes over on the ramp. */
+  private placeCars(history: Observation[], t: number, env: Env, life: Life): { low: PlacedCar[]; high: PlacedCar[][] } {
     const { trucks, honours } = life;
     const obs = history[history.length - 1], colors = new Map(obs.cars.map((c) => [c.id, c.color]));
     life.drive.observe(obs, this.graph); // does nothing after Life.see, but a loaded game is drawn before its first tick
-    const ends = new Set(obs.stage2?.motorways.flatMap((m) => [key(m.from), key(m.to)]));
-    const low: PlacedCar[] = [], high: PlacedCar[] = [];
+    this.jam.observe(obs);
+    const cars = new Map(obs.cars.map((c) => [c.id, c])), low: PlacedCar[] = [], high: PlacedCar[][] = this.decks.map(() => []);
     this.loads.clear();
     for (const [id, pose] of life.drive.poses(obs.tick - 1 + t, env.calm)) {
       const color = colors.get(id);
       if (!color) continue;
-      const flying = pose.height > 0, { loaded, braking, height, fade } = pose;
+      const flying = pose.height > 0 && high.length > 0, { loaded, braking, height, fade } = pose;
       const cell = `${Math.round(pose.x)},${Math.round(pose.y)}`;
       this.loads.set(id, loadPoint(pose));
-      (flying || ends.has(cell) ? high : low).push({
+      (flying ? high[this.onDeck(id, pose, cars.get(id)?.motorway?.id)] : low).push({
         id, color, pose, lit: flying || !this.fixed.has(cell), loaded, braking,
-        height, bend: pose.cab - pose.angle, fade, look: trucks.look(id, env),
+        height, jam: this.jam.at(id), bend: pose.cab - pose.angle, fade, look: trucks.look(id, env),
         flagged: honours.flagged === id, veteran: honours.veteran === id,
       });
     }

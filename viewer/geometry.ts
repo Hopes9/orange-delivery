@@ -8,7 +8,7 @@ export interface Box { x: number; y: number; w: number; h: number } // x, y is t
 export const LANE = 0.155; // distance from the road axis to the lane axis
 export const TRUCK = { length: 0.58, width: 0.278 }; // two trucks side by side fit into the two lanes
 export const ROUNDABOUT_LANE = 0.5; // distance from the roundabout centre to a car
-const BOW = 0.13; // how far a motorway bends, as a share of its length
+const BOW = 0.05; // a calm curve: how far a motorway bends, as a share of its length
 
 export const samePoint = (a: Point, b: Point): boolean => a.x === b.x && a.y === b.y;
 export const middle = (a: Point, b: Point): Point => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });

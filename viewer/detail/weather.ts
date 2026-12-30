@@ -37,7 +37,7 @@ export function beamLook(weekPart: number): { end: number; spread: number; alpha
   return { end: front + length * (1 + d / 3), spread: 0.2 + d * 0.04, alpha: 0.05 + d * 0.51 };
 }
 
-/** The gradient for drawTruck. */
+/** The gradient for drawTrucks. */
 export function beamGradient(ctx: Ctx, weekPart: number): CanvasGradient {
   const { end, alpha } = beamLook(weekPart), beam = ctx.createLinearGradient(0.33, 0, end, 0);
   beam.addColorStop(0, `rgba(255,226,150,${alpha})`);

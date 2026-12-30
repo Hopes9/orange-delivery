@@ -47,17 +47,16 @@ export function deadEnds(obs: Observation, graph = new RoadGraph(obs)): { at: Po
 
 /**
  * Lines across the lane that enters a junction without a light or a roundabout, just before the place where trucks wait.
- * `dx`, `dy` is the direction of travel. Links to farms get no line, because the rules do not count them. A neighbouring
- * roundabout gets none either: the line would lie on its ring.
+ * `dx`, `dy` is the direction of travel. Links to farms get no line, because the rules do not count them. Junctions that touch
+ * are one place of plain asphalt: only its outer edge has lines.
  */
 export function stopLines(obs: Observation, graph = new RoadGraph(obs)): { x: number; y: number; dx: number; dy: number }[] {
   const houses = new Set(obs.houses.map((h) => key(h.pos)));
   const controls = new Map(obs.stage2?.controls.map((c) => [key(c.at), c.item]));
   return obs.roads.flatMap((cell) => {
     if (controls.has(key(cell)) || junctionEdges(obs, graph, houses, cell) < 3) return [];
-    return graph.neighbours(cell).filter((p) => !houses.has(key(p)) && controls.get(key(p)) !== "roundabout").map((from) => {
-      const length = Math.hypot(from.x - cell.x, from.y - cell.y), wide = graph.neighbours(from).length > 2;
-      const before = wide ? length / 2 : length > 1 ? 0.8 : 0.64; // from the centre. Between two junctions the line stands in the middle.
+    return graph.neighbours(cell).filter((p) => !houses.has(key(p)) && graph.neighbours(p).length < 3).map((from) => {
+      const length = Math.hypot(from.x - cell.x, from.y - cell.y), before = length > 1 ? 0.8 : 0.64; // from the centre
       const edge = middle(cell, from), other = graph.through(from, cell);
       // The road may already bend here, so the line follows its curve.
       const p = curveAt(edge, from, other ? middle(from, other) : from, other ? (before - length / 2) / length : 0);
@@ -445,6 +444,7 @@ function rutPath(obs: Observation, worn: string[]): Path2D {
   const path = new Path2D(), graph = new RoadGraph(obs), steps = 6;
   for (const name of worn) {
     const [x, y] = name.split(",").map(Number), cell = { x, y }, links = graph.neighbours(cell);
+    if (links.length > 2) continue; // a junction stays clean
     const curved = links.length === 2 && graph.through(cell, links[0]) !== null;
     for (const side of [-LANE, LANE]) {
       if (curved) {
@@ -455,10 +455,9 @@ function rutPath(obs: Observation, worn: string[]): Path2D {
         }
         continue;
       }
-      for (const to of links) { // the middle of a junction stays clean
+      for (const to of links) {
         const length = Math.hypot(to.x - x, to.y - y), dx = (to.x - x) / length, dy = (to.y - y) / length;
-        const inner = links.length > 2 ? 0.3 : 0;
-        path.moveTo(x + dx * inner - dy * side, y + dy * inner + dx * side);
+        path.moveTo(x - dy * side, y + dx * side);
         path.lineTo(x + dx * length / 2 - dy * side, y + dy * length / 2 + dx * side);
       }
     }

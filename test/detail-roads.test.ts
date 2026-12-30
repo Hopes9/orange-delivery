@@ -93,7 +93,7 @@ describe("pillars", () => {
   });
 
   test("they miss roads, farms and markets and know water", () => {
-    const water = row(16, 19, 7).concat(row(16, 19, 6), row(16, 19, 8));
+    const water = row(16, 19, 8).concat(row(16, 19, 9), row(16, 19, 10));
     const roads = net([row(1, 2, 10), row(26, 27, 10), Array.from({ length: 9 }, (_, i) => p(8, 4 + i)), Array.from({ length: 6 }, (_, i) => p(3 + i, 5 + i))]);
     const building = market({ pos: p(12, 7), cells: [10, 11, 12].flatMap((x) => [p(x, 7), p(x, 8)]) });
     const houses = [p(22, 8), p(22, 9), p(23, 8)].map((pos, id) => ({ id, pos, color: "blue" as const }));

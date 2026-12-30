@@ -17,7 +17,7 @@ export const PAINT: Record<Color, { top: string; lit: string; side: string; truc
   purple: { top: "#be80ee", lit: "#e2b6ff", side: "#572b84", truck: "#be80ee" },
 };
 export const ROAD = "#493c4c", ROAD_LIT = "#6d5a6a", VERGE = "#e3c98d", PAVING = "#dcb988", JOINT = "rgba(150,104,72,.35)";
-export const MOTORWAY = "#c4a080", DECK_LIT = "#e2cba6", DECK_EDGE = "#7b5c56";
+export const MOTORWAY = "#c4a080", DECK_LIT = "#e2cba6", DECK_EDGE = "#7b5c56", JAM = "255,74,38";
 export const CREAM = "#fff3d9", INK = "#33233a", WOOD = "#c98a55", WOOD_LIT = "#e9bd84", WOOD_DARK = "#7a4632";
 export const FRUIT = "#ff8f1c", FRUIT_LIT = "#ffcf7a", FRUIT_DARK = "#d9611a", LEAF = "#4f9a3f";
 export const GOOD = "#ffb02e", WARN = "#ff8a1c", DANGER = "#ff3b2a", BAD = "#ff5a45";
