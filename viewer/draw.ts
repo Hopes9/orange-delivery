@@ -693,6 +693,7 @@ export type Frame = (size: { w: number; h: number }, grid: { width: number; heig
 
 const SETTLE_MS = 120; // the view stands still this long before the layers are painted for it
 const REPAINT_MS = 300; // a long move paints the new part of the map in steps
+const REST_MS = 90; // free time for the trucks between two paintings: three in a row were a visible stop after a zoom
 
 /**
  * A cached picture of the map in the view it was painted for. It is repainted at once when `shape` changes, and in its turn
@@ -735,6 +736,7 @@ export class Renderer {
   private dpr = 1;
   private view: View = { cell: 1, x: 0, y: 0 }; // in pixels of the canvas
   private corner: Point = { x: 0, y: 0 }; // of the stage on the canvas, in CSS pixels
+  private paintedAt = -REST_MS; // time of the last painting of any layer in milliseconds
   private movedAt = -SETTLE_MS; // time of the last change of `view` in milliseconds
 
   constructor(canvas: HTMLCanvasElement) { this.canvas = canvas; }
@@ -902,6 +904,12 @@ export class Renderer {
     return sameView(view, this.view) && image.width === this.canvas.width && image.height === this.canvas.height;
   }
 
+  /** Whether the old picture still fills the board. After a zoom in it does, and it only looks soft. */
+  private covers({ image, view }: Layer): boolean {
+    const { scale, x, y } = layerShift(view, this.view), { width, height } = this.canvas;
+    return x <= 0 && y <= 0 && x + image.width * scale >= width && y + image.height * scale >= height;
+  }
+
   /** Draws the picture of a layer where its cells are now. */
   private place(ctx: Ctx, { image, view }: Layer): void {
     const { scale, x, y } = layerShift(view, this.view);
@@ -955,9 +963,9 @@ export class Renderer {
     const update = (layer: Layer, shape: string, light: string, fill: (ctx: Ctx) => void): void => {
       const lit = light === layer.light;
       if (shape === layer.shape && lit && this.fits(layer)) return;
-      if (shape === layer.shape && !(turn && (!lit || still || now - layer.painted >= REPAINT_MS))) { this.stale = true; return; }
+      if (shape === layer.shape && !(turn && now - this.paintedAt >= REST_MS && (!lit || still || !this.covers(layer) && now - layer.painted >= REPAINT_MS))) { this.stale = true; return; }
       turn = false;
-      layer.painted = now;
+      layer.painted = this.paintedAt = now;
       layer.shape = shape;
       layer.light = light;
       this.paint(layer, fill);
