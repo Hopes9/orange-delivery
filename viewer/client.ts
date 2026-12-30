@@ -31,6 +31,7 @@ fillIcons(document);
 for (const node of document.querySelectorAll<HTMLElement>("[data-letters]")) node.innerHTML = letters(node.dataset.letters!, { height: node.dataset.letters === "РЕЙС" ? 31 : 12.2 });
 bindTitleOrange(el("title-orange"));
 const menu = bindMenu(el("menu"), el("side"));
+el("new-game").addEventListener("click", () => menu.close());
 const stats = new Stats();
 el("touch-help").firstElementChild!.append(...TOUCH_HELP.map((row) => {
   const line = document.createElement("tr");
@@ -38,7 +39,7 @@ el("touch-help").firstElementChild!.append(...TOUCH_HELP.map((row) => {
   return line;
 }));
 const camera = new Camera({ width: 32, height: 20 });
-renderer.frame = (size, grid) => { camera.resize(size, grid); return camera.view; };
+renderer.frame = (size, grid) => { if (camera.size.w === 0 || !current?.holds?.()) camera.resize(size, grid); return camera.view; };
 const cameraInput = new CameraInput(canvas, camera, { cancel: () => current?.cancel(), change: () => current?.redraw() });
 
 const modes: Record<"play" | "watch", Mode> = {
@@ -76,7 +77,7 @@ for (const type of ["pointerdown", "pointerup", "click", "keydown"]) document.ad
 el("volume").addEventListener("click", (event) => { if (event.detail > 0) el("volume").blur(); nextLevel(); });
 document.addEventListener("keydown", (event) => {
   if (event.code !== "KeyM" || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
-  if ((event.target as HTMLElement).closest("#seed, select")) return;
+  if ((event.target as HTMLElement).closest("#seed")) return;
   nextLevel();
 });
 renderVolume(el("volume"), sound.level);
@@ -85,5 +86,9 @@ for (const n of names) el(`mode-${n}`).addEventListener("click", () => { locatio
 window.addEventListener("hashchange", show);
 const resized = new ResizeObserver(() => current?.redraw());
 for (const node of [canvas, el("stage")]) resized.observe(node);
+// The frame of the focus is for the keyboard. A dialog gives the focus to a button, which must not look chosen after a tap.
+document.addEventListener("keydown", () => { document.body.dataset.keys = "yes"; }, true);
+document.addEventListener("pointerdown", () => { delete document.body.dataset.keys; }, true);
+document.body.dataset.ready = "yes"; // until now the boards had no numbers, so the page was hidden. `show` fills them before the first picture
 show();
 requestAnimationFrame(frame);

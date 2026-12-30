@@ -12,7 +12,7 @@ import {
   along, edgeAlertAt, edgeAlerts, Guide, guidePath, guideText, isConnected, loadedTruckAt, marketText, placeBox, underWay, victoryOrange,
 } from "../viewer/detail/hints.ts";
 import {
-  countTrips, crates, form, networkMark, parseBest, rewardLines, sector, slices, tileState, toolHint, TripCounter, weekDays, weekText, withScore, COLORS,
+  bestText, countTrips, crates, form, networkMark, parseBest, parseRecords, recordOf, recordText, rewardLines, sector, slices, tileState, toolHint, TripCounter, weekDays, weekText, withScore, COLORS,
 } from "../viewer/detail/ui.ts";
 import { configFor, Player } from "./core-fixtures/player.ts";
 
@@ -271,10 +271,11 @@ describe("counters and texts", () => {
   test("a reward says what it is, what it is for and what the player has", () => {
     const stock = { inventory: { bridge: 1, light: 0, roundabout: 2, motorway: 3 }, tilesLeft: 24 };
     const bridge = rewardLines({ tiles: 20, item: "bridge", count: 1 }, stock);
-    assert.deepEqual([bridge.title, bridge.more, bridge.have], ["Мост +1", "и плитки +20", "сейчас есть 1"]);
+    assert.deepEqual([bridge.title, bridge.more, bridge.have], ["Мост +1", "и плитки +20", "есть 1"]);
+    assert.equal(rewardLines({ tiles: 20, item: "light", count: 2 }, stock).use, rewardLines({ tiles: 20, item: "roundabout", count: 1 }, stock).use, "both items work from 3 roads");
     assert.equal(rewardLines({ tiles: 0, item: "light", count: 2 }, stock).title, "Светофоры +2");
     const tiles = rewardLines({ tiles: 30, item: null, count: 0 }, stock);
-    assert.deepEqual([tiles.title, tiles.more, tiles.have], ["Плитки +30", "", "сейчас есть 24"]);
+    assert.deepEqual([tiles.title, tiles.more, tiles.have], ["Плитки +30", "", "есть 24"]);
   });
 
   test("best scores survive broken texts and only grow", () => {
@@ -282,6 +283,19 @@ describe("counters and texts", () => {
     const best = withScore(parseBest('{"river":300}'), "river", 200);
     assert.deepEqual(best, { river: 300 });
     assert.deepEqual(parseBest(JSON.stringify(withScore(best, "lake", 40))), { river: 300, lake: 40 });
+  });
+
+  test("a map card shows the running game, a lost game with no orange counts as played", () => {
+    assert.deepEqual(bestText(undefined), { text: "ещё не играли", label: "Ещё не играли" });
+    assert.equal(bestText(0).text, "лучший 0");
+    assert.deepEqual(bestText(900, 809), { text: "сейчас 809", label: "Сейчас 809. Лучший счёт 900" });
+  });
+
+  test("a record is named by map, week, score and end, and the remembered list survives broken texts", () => {
+    const record = recordOf(5, "delta", { ...lateObs, week: 13, score: 795, status: "lost" });
+    assert.deepEqual(recordText(record), { title: "Дельта, неделя 13", line: "795 апельсинов", end: "Затор" });
+    assert.deepEqual(parseRecords(JSON.stringify({ a: record, b: { week: 1 }, c: null })), { a: record });
+    for (const text of [null, "", "{", "7", "[]"]) assert.deepEqual(parseRecords(text), {});
   });
 
   test("the trips of all networks add up to the score", () => {
@@ -295,4 +309,19 @@ describe("counters and texts", () => {
     assert.equal(new Set(COLORS.map((c) => networkMark(c).replace(/fill="[^"]+"/, ""))).size, 5);
     for (const tool of ["road", "erase", "light", "roundabout", "motorway"] as const) assert.doesNotMatch(toolHint(tool, true), /мышью|Shift|Щ/);
   });
+});
+
+test("until the first road the farm and the market stay in sight in every size", () => {
+  const c = new Camera(GRID), points = [{ x: 1, y: 2 }, { x: 29, y: 17 }];
+  c.start(points, true);
+  const seen = (): boolean => points.map((p) => toScreen(c.view, p)).every(({ x, y }) => x >= 0 && y >= 0 && x <= c.size.w && y <= c.size.h);
+  for (const [w, h] of [[390, 630], [498, 312], [319, 323], [360, 526], [390, 630]]) { c.resize({ w, h }); assert.ok(seen(), `${w}x${h}`); }
+  c.free();
+  c.zoomBy(3, true);
+  c.resize({ w: 498, h: 312 });
+  assert.equal(seen(), false, "afterwards the view belongs to the player");
+  const { place } = c;
+  c.resize({ w: 390, h: 630 });
+  c.place = place;
+  assert.ok(Math.abs(c.place.at.x - place.at.x) < 1 && c.place.cell === place.cell);
 });

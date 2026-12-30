@@ -673,5 +673,7 @@ describe("page", () => {
     const dialog = file("index.html").split("<dialog")[1];
     const submit = [...dialog.matchAll(/<button[^>]*>/g)].map((m) => m[0]).filter((b) => !b.includes('type="button"'));
     assert.match(submit[0], /id="setup-start"/);
+    const ask = [...file("index.html").split('id="ask"')[1].split("</dialog>")[0].matchAll(/<button(?![^>]*type="button")[^>]*>/g)].map((m) => m[0]);
+    assert.deepEqual(ask.map((tag) => /id="([^"]+)"/.exec(tag)![1]), ["ask-no"], "Enter must not throw the old game away");
   });
 });

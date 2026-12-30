@@ -37,6 +37,10 @@ const ICONS = {
   closer: '<circle cx="10.5" cy="10.5" r="7" stroke="currentColor" stroke-width="2.6"/><path d="m16 16 5 5M10.5 7.5v6M7.5 10.5h6" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>',
   menu: '<path d="M4 6.5h16M4 12h16M4 17.5h16" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>',
   close: '<path d="m5.5 5.5 13 13M18.5 5.5l-13 13" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>',
+  undo: '<path d="M8 4 3.5 8.5 8 13M4 8.5h10a5.5 5.5 0 0 1 0 11H8" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>',
+  again: '<path d="M5 4v16" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><path d="M20 5v14L8.500 12z" fill="currentColor"/>',
+  fold: '<path d="m5 8.500 7 7 7-7" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>',
+  unfold: '<path d="m5 15.500 7-7 7 7" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>',
   sound: '<path d="M3 9.2v5.6h4l5.5 4.6V4.6L7 9.2z" fill="currentColor"/><g stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path class="quiet" d="M15.8 8.6q2.6 3.4 0 6.8"/><path class="loud" d="M18.7 6q4.6 6 0 12"/><path class="off" d="m16 9 6 6m0-6-6 6"/></g>',
 } as const;
 export type IconName = keyof typeof ICONS | keyof typeof TOOL_ART;
@@ -210,8 +214,8 @@ export function updateItemCount(button: HTMLElement, name: string, count: number
 type Prize = Item | "tiles";
 const PRIZES: Record<Prize, { one: string; many: string; use: string }> = {
   bridge: { one: "Мост", many: "Мосты", use: "Дорога пройдёт над водой" },
-  light: { one: "Светофор", many: "Светофоры", use: "Для перекрёстка 3 дорог" },
-  roundabout: { one: "Кольцо", many: "Кольца", use: "Для перекрёстка 4 дорог" },
+  light: { one: "Светофор", many: "Светофоры", use: "Для перекрёстка от 3 дорог" },
+  roundabout: { one: "Кольцо", many: "Кольца", use: "Для перекрёстка от 3 дорог" },
   motorway: { one: "Магистраль", many: "Магистрали", use: "Быстрый путь поверх карты" },
   tiles: { one: "Плитки", many: "Плитки", use: "Больше обычных дорог" },
 };
@@ -221,7 +225,7 @@ export function rewardLines(reward: Reward, stock: { inventory: Record<Item, num
   const prize = reward.item ?? "tiles", { one, many, use } = PRIZES[prize], count = reward.item ? reward.count : reward.tiles;
   return {
     prize, title: `${count === 1 ? one : many} +${count}`, more: reward.item && reward.tiles > 0 ? `и плитки +${reward.tiles}` : "", use,
-    have: `сейчас есть ${reward.item ? stock.inventory[reward.item] : stock.tilesLeft}`,
+    have: `есть ${reward.item ? stock.inventory[reward.item] : stock.tilesLeft}`,
   };
 }
 
@@ -234,7 +238,7 @@ const way = (d: string, w = 18): string => `<path d="${d}" stroke="${SAND}" stro
 const ART: Record<Prize, string> = {
   bridge: scene(`<path d="M44-4Q70 30 48 84" stroke="#ecd296" stroke-width="44"/><path d="M44-4Q70 30 48 84" stroke="#4f97a0" stroke-width="35"/><path d="M50 8q8 14 6 30M62 52q-3 12-8 22" stroke="#cfe0c8" stroke-opacity=".6" stroke-width="1.6"/>${way("M-4 40h128")}`
     + '<path d="M30 60h62v7H36z" fill="#2a183c" opacity=".4"/><path d="M28 27h62v26H28z" fill="#7a4632"/><path d="M30 30h58v20H30z" fill="#c98a55"/><path d="M36 30v20M43 30v20M50 30v20M57 30v20M64 30v20M71 30v20M78 30v20M85 30v20" stroke="#7a4632" stroke-width="1.3"/><path d="M27 28h64" stroke="#ffe2b0" stroke-width="3.4"/><path d="M27 52h64" stroke="#e9bd84" stroke-width="3.4"/>'),
-  light: scene(`${way("M-4 50h128")}${way("M60-4v90")}<path d="M52 41h16v18H52z" fill="${ASPHALT}"/><path d="M84 40l20 11" stroke="#2a183c" stroke-opacity=".4" stroke-width="13" stroke-linecap="round"/><path d="M86 34v14" stroke="#7a4632" stroke-width="5"/><rect x="73" y="2" width="26" height="42" rx="9" fill="#ffe9c0"/><rect x="75.5" y="4.5" width="21" height="37" rx="7" fill="${INK}"/><circle cx="86" cy="12.5" r="4.7" fill="#ff5a42"/><circle cx="86" cy="23" r="4.7" fill="#ffc93c"/><circle cx="86" cy="33.5" r="4.7" fill="#4fca88"/>${TREE(22, 20, 9)}`),
+  light: scene(`${way("M60 50v40")}${way("M-4 50h128")}<path d="M52 42h16v19H52z" fill="${ASPHALT}"/><path d="M84 40l20 11" stroke="#2a183c" stroke-opacity=".4" stroke-width="13" stroke-linecap="round"/><path d="M86 34v14" stroke="#7a4632" stroke-width="5"/><rect x="73" y="2" width="26" height="42" rx="9" fill="#ffe9c0"/><rect x="75.5" y="4.5" width="21" height="37" rx="7" fill="${INK}"/><circle cx="86" cy="12.5" r="4.7" fill="#ff5a42"/><circle cx="86" cy="23" r="4.7" fill="#ffc93c"/><circle cx="86" cy="33.5" r="4.7" fill="#4fca88"/>${TREE(22, 20, 9)}`),
   roundabout: scene(`${way("M-4 40h128")}${way("M60-4v90")}<circle cx="60" cy="40" r="32" fill="${SAND}"/><circle cx="60" cy="40" r="29" fill="${ASPHALT}"/><circle cx="60" cy="40" r="20" stroke="${DASH}" stroke-opacity=".5" stroke-width="1.4" stroke-dasharray="6 6"/><circle cx="60" cy="40" r="12" fill="${SAND}"/><circle cx="60" cy="40" r="10.5" fill="#9aa851"/>${TREE(59, 39, 8.5)}`),
   motorway: scene(`${way("M28-4v90", 15)}${way("M84-4v90", 15)}${TREE(56, 16, 8)}<path d="M-6 72Q60 24 128 48" stroke="#2a183c" stroke-opacity=".38" stroke-width="20"/><path d="M-6 58Q60 10 128 34" stroke="#7b5c56" stroke-width="24"/><path d="M-6 57Q60 9 128 33" stroke="${RAIL}" stroke-width="21"/><path d="M-6 58Q60 10 128 34" stroke="${DECK}" stroke-width="16.5"/><path d="M-6 58Q60 10 128 34" stroke="#fff0cc" stroke-width="1.5" stroke-dasharray="6 7"/>`),
   tiles: scene([[40, 24, "M-15 0h30"], [80, 26, "M-15 0h15v15"], [60, 57, "M0-15v30M-15 0h30"]].map(([x, y, d]) =>
@@ -242,20 +246,36 @@ const ART: Record<Prize, string> = {
 };
 
 const ARM_MS = 450;
-/** The two reward buttons. They take no click in the first 0.45 s, because they appear where the speed buttons were. */
+/** The two reward buttons. They take no click in the first 0.45 s, because they appear where the speed buttons were. Folded, only the title stays, so the map is free. */
 export class RewardPanel {
   private readonly root: HTMLElement;
   private readonly buttons: HTMLElement[];
   private shown = "";
   private since = 0;
+  private readonly button: HTMLElement;
 
-  constructor(root: HTMLElement, buttons: HTMLElement[]) { this.root = root; this.buttons = buttons; }
+  constructor(root: HTMLElement, buttons: HTMLElement[]) {
+    this.root = root;
+    this.buttons = buttons;
+    this.button = root.querySelector("#offer-fold")!;
+    this.button.addEventListener("click", () => this.fold(!this.folded));
+    this.fold(false);
+  }
+
+  get folded(): boolean { return this.root.classList.contains("folded"); }
+  fold(folded: boolean): void {
+    this.root.classList.toggle("folded", folded);
+    setIcon(this.button, folded ? "unfold" : "fold");
+    setAttr(this.button, "aria-expanded", String(!folded));
+    this.button.title = folded ? "Показать награды" : "Свернуть и посмотреть карту";
+    setAttr(this.button, "aria-label", this.button.title);
+  }
 
   update(obs: Observation, now: number): void {
     const { stage2 } = obs, offer = stage2?.offer ?? null;
     const name = offer ? JSON.stringify([obs.week, offer, stage2!.inventory, obs.tilesLeft]) : "";
     if (name === this.shown) return;
-    if (!this.shown) this.since = now;
+    if (!this.shown) { this.since = now; this.fold(false); }
     this.shown = name;
     this.root.hidden = !offer;
     if (!offer) return;
@@ -264,8 +284,8 @@ export class RewardPanel {
       const { prize, title, more, use, have } = rewardLines(reward, { inventory: stage2!.inventory, tilesLeft: obs.tilesLeft });
       const button = this.buttons[i], key = button.dataset.key ?? "";
       button.dataset.prize = prize;
-      button.innerHTML = `<span class="art">${ART[prize]}</span><span class="words"><b></b><span></span><small></small><em></em></span><kbd></kbd>`;
-      button.querySelectorAll(".words > *").forEach((node, k) => { node.textContent = [title, more, use, have][k]; });
+      button.innerHTML = `<span class="art">${ART[prize]}</span><span class="words"><b></b><em></em><span></span><small></small></span><kbd></kbd>`;
+      button.querySelectorAll(".words > *").forEach((node, k) => { node.textContent = [title, have, more, use][k]; });
       button.querySelector("kbd")!.textContent = key;
       button.title = `${title}${more ? ` ${more}` : ""}. ${use}. Клавиша ${key}`;
       button.setAttribute("aria-label", `${title}${more ? ` ${more}` : ""}. ${use}, ${have}`);
@@ -400,13 +420,44 @@ export const withScore = (best: Best, map: MapName, score: number): Best => (sco
 export const slices = (score: number): number => [250, 500, 1000].filter((need) => score >= need).length;
 
 const SLICE = `<svg viewBox="0 0 20 12" aria-hidden="true"><path d="M1 1.2h18a9 9 0 0 1-18 0z" fill="#f07f13"/><path d="M3 1.2h14a7 7 0 0 1-14 0z" fill="#ffe9b8"/><g fill="#ffa62f"><path d="M4.2 2h4.9v4.8A5.7 5.7 0 0 1 4.2 2z"/><path d="M10.9 2h4.9a5.7 5.7 0 0 1-4.9 4.8z"/></g></svg>`;
-export function renderBest(node: HTMLElement, score: number | undefined): void {
-  const won = slices(score ?? 0);
+/** `running` is the score of the game that is not over yet on this map. */
+export function bestText(best: number | undefined, running?: number): { text: string; label: string } {
+  const label = [running === undefined ? "" : `Сейчас ${running}`, best === undefined ? "" : `Лучший счёт ${best}`].filter(Boolean).join(". ");
+  return { text: running !== undefined ? `сейчас ${running}` : best !== undefined ? `лучший ${best}` : "ещё не играли", label: label || "Ещё не играли" };
+}
+
+export function renderBest(node: HTMLElement, score: number | undefined, running?: number): void {
+  const won = slices(Math.max(score ?? 0, running ?? 0)), { text, label } = bestText(score, running);
   node.innerHTML = `<span></span><span class="slices">${SLICE.repeat(3)}</span>`;
-  node.firstElementChild!.textContent = score ? `лучший ${score}` : "ещё не играли";
+  node.firstElementChild!.textContent = text;
   node.querySelectorAll(".slices svg").forEach((svg, i) => svg.classList.toggle("on", i < won));
-  node.title = "Дольки: за 250, 500 и 1000 рейсов";
-  node.setAttribute("aria-label", score ? `Лучший счёт ${score}, долек ${won} из 3` : "Ещё не играли");
+  node.title = `${label}. Дольки: за 250, 500 и 1000 рейсов`;
+  node.setAttribute("aria-label", `${label}, долек ${won} из 3`);
+}
+
+// ---- The list of records in watch mode ----
+export const MAP_NAMES: Record<MapName, string> = { river: "Река", delta: "Дельта", lake: "Озеро" };
+/** What the list says about a record. `modified` tells whether the file is still the same. */
+export interface RecordInfo { modified: number; map: MapName | null; week: number; score: number; status: Observation["status"] }
+
+export const recordOf = (modified: number, map: MapName | undefined, { week, score, status }: Observation): RecordInfo => ({ modified, map: map ?? null, week, score, status });
+
+export function recordText({ map, week, score, status }: RecordInfo): { title: string; line: string; end: string } {
+  return {
+    title: `${map ? MAP_NAMES[map] : "Поле"}, неделя ${week}`,
+    line: `${score} ${form(score, "апельсин", "апельсина", "апельсинов")}`,
+    end: status === "won" ? "Победа" : status === "lost" ? "Затор" : "Не закончена",
+  };
+}
+
+/** The remembered texts of the list. Damaged entries are dropped. */
+export function parseRecords(text: string | null): Record<string, RecordInfo> {
+  let all: unknown = null;
+  try { all = JSON.parse(text ?? "null"); } catch { /* the records are read again */ }
+  if (typeof all !== "object" || all === null) return {};
+  const whole = Number.isSafeInteger;
+  return Object.fromEntries(Object.entries(all as Record<string, RecordInfo>).filter(([, r]) => typeof r === "object" && r !== null
+    && whole(r.modified) && whole(r.week) && whole(r.score) && (r.map === null || r.map in MAP_NAMES) && ["playing", "won", "lost"].includes(r.status)));
 }
 
 // ---- The orange of the title (idea 96) ----

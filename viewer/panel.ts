@@ -5,7 +5,7 @@ import { CrateMeter, setNumber, WeekMeter } from "./detail/ui.ts";
 export const ITEMS: Record<Item, string> = { bridge: "Мосты", light: "Светофоры", roundabout: "Кольца", motorway: "Магистрали" };
 export const NETWORKS: Record<Color, string> = { red: "красная", blue: "синяя", green: "зелёная", yellow: "жёлтая", purple: "фиолетовая" };
 export const ITEM_NAMES = { light: "Светофор", roundabout: "Кольцо", motorway: "Магистраль" } as const;
-const STATUS = { playing: "Идёт", won: "Победа", lost: "Проигрыш" } as const;
+const STATUS = { playing: "Идёт", won: "Победа", lost: "Затор" } as const;
 
 export const el = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
 
@@ -17,6 +17,7 @@ export interface Mode {
   redraw(): void; // the size of the board or the camera changed
   cancel(): void; // the camera took the finger
   highlight(network: Color | null): void; // the network under the pointer in the list
+  holds?(): boolean; // a finger or the mouse draws, so the map must not get another size now
 }
 
 /** Writes only what changed: a new text makes the browser compute the layout of the page again. */
@@ -28,8 +29,8 @@ export class Stats {
   private readonly crates = new CrateMeter(el("crates"));
   private readonly networks = [...document.querySelectorAll<HTMLElement>("#networks [data-color]")];
 
-  /** `share` is the part of the week that has passed, `tick` the text of watch mode. */
-  show(obs: Observation, share: number, tick = ""): void {
+  /** `share` is the part of the week that has passed. */
+  show(obs: Observation, share: number): void {
     const { stage2 } = obs;
     // The week of the core is already one higher while the reward is open.
     if (stage2?.offer) this.week.update(obs.week - 1, 1); else this.week.update(obs.week, share);
@@ -38,7 +39,6 @@ export class Stats {
     setNumber(el("score"), obs.score, 34);
     setText(el("goal"), `из ${obs.target}`);
     setText(el("tiles"), String(obs.tilesLeft));
-    setText(el("tick"), tick);
     setText(el("status"), STATUS[obs.status]);
     el("status").dataset.status = obs.status;
     el("inventory").hidden = !stage2;

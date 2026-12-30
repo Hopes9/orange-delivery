@@ -7,7 +7,7 @@ import { BAD, CREAM, GOOD, INK } from "./look.ts";
 import { key, samePoint } from "../geometry.ts";
 import type { Box } from "../geometry.ts";
 import { drawErasePlan, drawHover, drawRoadPlan } from "../overlay.ts";
-import { aim, explain, extendPath, lineCells, planControl, planMotorway, planMotorwayEnd, planRemoval, planRoad, plural, straightPath } from "../play.ts";
+import { aim, explain, extendPath, lineCells, lockedText, planControl, planMotorway, planMotorwayEnd, planRemoval, planRoad, plural, straightPath } from "../play.ts";
 
 type Ctx = CanvasRenderingContext2D;
 export interface Env { time: number; tick: number; week: number; weekPart: number; calm: boolean; view: Box }
@@ -173,7 +173,7 @@ export function eraseText(obs: Observation, cells: Point[], motorway: number | n
   const plan = planRemoval(obs, cells);
   if (plan.cells.length === 0) return { text: explain(plan.error ?? ""), bad: true };
   const bridge = stage2?.bridges.some((b) => has(plan.cells, b.cells[0]));
-  return { text: `Вернётся ${plural(plan.cells.length, "плитка", "плитки", "плиток")}${bridge ? " и мост" : ""}`, bad: false };
+  return { text: [`Вернётся ${plural(plan.cells.length, "плитка", "плитки", "плиток")}${bridge ? " и мост" : ""}`, lockedText(obs, cells, plan.cells)].filter(Boolean).join(", "), bad: false };
 }
 
 /** How fast the map moves while a finger draws at the edge of the board, in CSS pixels per second. `from` is where the finger came down. */
@@ -265,8 +265,13 @@ export function undoCommands({ before, after }: Change, now: Observation): { com
 }
 
 const UNDO_MAX = 20;
-const built = ({ roads, edges, stage2 }: Observation): string => JSON.stringify([roads, edges, stage2!.controls, stage2!.motorways]);
-/** The last actions of the player. Rewards and time do not come back, only roads and items. */
+const texts = new WeakMap<Observation, string>(); // a restored game compares every command with the last 20 states
+function built(obs: Observation): string {
+  let text = texts.get(obs);
+  if (text === undefined) texts.set(obs, text = JSON.stringify([obs.roads, obs.edges, obs.stage2!.controls, obs.stage2!.motorways]));
+  return text;
+}
+/** The last actions of the player. `restore` fills it from a saved game. Rewards and time do not come back, only roads and items. */
 export class UndoStack {
   private changes: Change[] = [];
   get size(): number { return this.changes.length; }
@@ -277,6 +282,14 @@ export class UndoStack {
     if (cmd.type === "step" || cmd.type === "choose" || !after.stage2) return;
     if (built(before) === built(after)) return; // a road along a road changes nothing, so there is nothing to take back
     this.changes = [...this.changes.slice(1 - UNDO_MAX), { before, after }];
+  }
+
+  /** The same for a command of a saved game. An undo of then leaves the roads of an earlier state, so everything since that state goes. */
+  restore(cmd: Command, before: Observation, after: Observation): void {
+    this.note(cmd, before, after);
+    if (cmd.type === "step" || cmd.type === "choose" || !after.stage2) return;
+    const now = built(after), same = this.changes.findIndex((c) => built(c.before) === now);
+    if (same !== -1) this.changes = this.changes.slice(0, same);
   }
 
   /** Takes the last action back with `apply`, which sends one command to the core. Returns the reason if it did not work. */
@@ -664,7 +677,6 @@ export class Loupe {
 // ---- Buttons at the thumb. Layer: page ----
 const icon = (body: string): string => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 const BUTTONS = {
-  undo: ["Отмена", icon('<path d="M8 4 3.5 8.5 8 13M4 8.5h10a5.5 5.5 0 0 1 0 11H8"/>'), "Отменить последнее действие"],
   straight: ["Ровно", icon('<path d="M5.5 18.5 18.5 5.5" stroke-dasharray=".1 4.6"/><circle cx="4" cy="20" r="1.6"/><circle cx="20" cy="4" r="1.6"/>'), "Ровная дорога с шагом 45°"],
   map: ["Карта", icon('<path d="M12 3v18M3 12h18M9.5 5.5 12 3l2.5 2.5M9.5 18.5 12 21l2.5-2.5M5.5 9.5 3 12l2.5 2.5M18.5 9.5 21 12l-2.5 2.5"/>'), "Двигать карту одним пальцем"],
   drop: ["Убрать", icon('<path d="m6 6 12 12M18 6 6 18"/>'), "Убрать план дороги"],
@@ -673,7 +685,21 @@ const BUTTONS = {
 export type ThumbAction = keyof typeof BUTTONS;
 
 /**
- * Undo, straight line and map mode, or «Убрать» and «Построить» for a plan that waits. The buttons are beside the time in
+ * A button that works when the finger goes up. Safari waits for a second tap before it sends `click` and drops quick taps, so a
+ * finger uses `touchend` and the click after it is cancelled. The button gives the focus back, so Space stays the pause.
+ */
+export function onPress(button: HTMLElement, act: () => void): void {
+  button.addEventListener("touchend", (event) => {
+    if (!event.cancelable || event.touches.length > 0) return;
+    event.preventDefault();
+    const [{ clientX: x, clientY: y }] = event.changedTouches, { left, right, top, bottom } = button.getBoundingClientRect();
+    if (x >= left && x <= right && y >= top && y <= bottom && !(button as HTMLButtonElement).disabled) act();
+  });
+  button.addEventListener("click", (event) => { if (event.detail > 0) button.blur(); act(); });
+}
+
+/**
+ * Straight line and map mode, or «Убрать» and «Построить» for a plan that waits. The buttons are beside the time in
  * `control`. A reward hides `control`, then they are in the row of its title. They never cover a cell of the board.
  */
 export class ThumbBar {
@@ -703,21 +729,20 @@ export class ThumbBar {
       button.title = title;
       button.setAttribute("aria-label", title);
       button.dataset.act = name;
-      button.addEventListener("click", (event) => { if (event.detail > 0) button.blur(); act(name); });
+      onPress(button, () => act(name));
       this.root.append(button);
       return [name, button];
     })) as Record<ThumbAction, HTMLButtonElement>;
     document.body.append(this.leave);
   }
 
-  update(touch: TouchTools, undo: number, playing: boolean): void {
-    const { undo: back, straight, map, drop, build } = this.buttons, { kept } = touch;
-    const home = this.offer.hidden ? this.control : this.offer;
+  update(touch: TouchTools, playing: boolean): void {
+    const { straight, map, drop, build } = this.buttons, { kept } = touch;
+    const home = this.offer.hidden ? this.control : this.offer.querySelector(".offer-head")!;
     if (this.root.parentElement !== home) home.append(this.root);
     this.root.hidden = !playing;
-    back.hidden = straight.hidden = map.hidden = kept;
+    straight.hidden = map.hidden = kept;
     drop.hidden = build.hidden = !kept;
-    back.disabled = undo === 0;
     straight.setAttribute("aria-pressed", String(touch.straight));
     map.setAttribute("aria-pressed", String(touch.map));
     this.stage.classList.toggle("map-mode", touch.map);
@@ -838,13 +863,14 @@ export function bindTouch(board: HTMLCanvasElement, touch: TouchTools): void {
 }
 
 /**
- * Blocks the gestures of the browser over the board only: scroll, pull to refresh, zoom, the swipe back of Safari and the long
- * press menu. The rest of the page keeps them. `hidden` is called when the page goes to the background, `turned` when the board gets
+ * Blocks the gestures of the browser over the board: scroll, pull to refresh, the swipe back of Safari and the long press menu.
+ * The zoom of the page is blocked everywhere: Safari keeps it over a reload, and there is no way back from inside the game. `hidden` is called when the page goes to the background, `turned` when the board gets
  * another width. A change of the height alone comes from the address bar or a panel, and a drag goes on through it.
  */
 export function guardPage(board: HTMLCanvasElement, page: { hidden(): void; turned(): void }): void {
   const stop = (event: Event): void => { if (event.cancelable) event.preventDefault(); };
-  for (const type of ["touchstart", "touchmove", "gesturestart", "gesturechange", "dblclick", "contextmenu"]) board.addEventListener(type, stop, { passive: false });
+  for (const type of ["touchstart", "touchmove", "contextmenu"]) board.addEventListener(type, stop, { passive: false });
+  for (const type of ["gesturestart", "gesturechange", "dblclick"]) document.addEventListener(type, stop, { passive: false });
   document.addEventListener("visibilitychange", () => { if (document.hidden) page.hidden(); });
   let width = 0;
   new ResizeObserver(() => {

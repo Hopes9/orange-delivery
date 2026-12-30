@@ -58,13 +58,13 @@ export function pinchView(view: View, before: Pair, after: Pair, size: Size, gri
   return clampView(viewWith(cell, toCell(view, between(before)), between(after)), size, grid);
 }
 
-/** A view where cells can be hit by a finger, around `points`, usually farms and markets. */
-export function closeView(points: Point[], size: Size, grid: Grid): View {
+/** A view where cells can be hit by a finger, around `points`, usually farms and markets. With `all` every point is in sight, also if the cells get smaller. */
+export function closeView(points: Point[], size: Size, grid: Grid, all = false): View {
   const xs = points.map((p) => p.x), ys = points.map((p) => p.y);
   const [left, right, top, bottom] = points.length > 0
     ? [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)] : [0, grid.width - 1, 0, grid.height - 1];
   const roomWith = (edge: number): number => Math.min(size.w / (right - left + edge), size.h / (bottom - top + edge));
-  const room = roomWith(4), cell = room >= TOUCH_CELL ? Math.min(room, 44) : roomWith(2) >= TOUCH_CELL ? TOUCH_CELL : CLOSE_CELL;
+  const room = roomWith(4), cell = all && room < TOUCH_CELL ? roomWith(2) : room >= TOUCH_CELL ? Math.min(room, 44) : roomWith(2) >= TOUCH_CELL ? TOUCH_CELL : CLOSE_CELL;
   const at = { x: (left + right) / 2, y: (top + bottom) / 2 };
   return clampView(viewWith(cell, at, { x: size.w / 2, y: size.h / 2 }), size, grid);
 }
@@ -91,6 +91,7 @@ export class Camera {
   private whole = true; // the whole map is shown and stays so when the board gets another size
   private glide: { from: View; to: View; part: number } | null = null;
   private first: Point[] | null = null; // the points of `start` until the size of the board is known
+  private held: Point[] | null = null; // points that stay in sight in every size
 
   constructor(grid: Grid) { this.grid = grid; }
 
@@ -107,7 +108,8 @@ export class Camera {
     this.grid = grid;
     this.glide = null;
     this.set(this.whole || old.w === 0 ? fitView(size, grid) : viewWith(this.view.cell, centre, { x: size.w / 2, y: size.h / 2 }));
-    if (this.first) this.start(this.first);
+    const points = this.first ?? this.held;
+    if (points) this.start(points, this.held !== null);
     return true;
   }
 
@@ -124,15 +126,21 @@ export class Camera {
     else this.glide = { from: this.view, to, part: 0 };
   }
 
-  /** The start of a game: the whole map, or a close view around `points` where the whole map is too small to touch. */
-  start(points: Point[]): void {
+  /** The start of a game: the whole map, or a close view around `points` where the whole map is too small to touch. With `hold` it is made again for every new size, until `free`. */
+  start(points: Point[], hold = false): void {
     this.glide = null;
+    this.held = hold ? points : null;
     this.first = this.size.w === 0 ? points : null;
     if (this.first) return;
-    this.set(this.isSmall ? closeView(points, this.size, this.grid) : fitView(this.size, this.grid));
+    this.set(this.isSmall ? closeView(points, this.size, this.grid, hold) : fitView(this.size, this.grid));
   }
+  free(): void { this.held = null; }
 
-  showAll(): void { this.glide = this.first = null; this.set(fitView(this.size, this.grid)); }
+  /** The place of the camera without the size of the board, so that it survives a turned phone. */
+  get place(): { cell: number; at: Point } { return { cell: this.view.cell, at: toCell(this.view, { x: this.size.w / 2, y: this.size.h / 2 }) }; }
+  set place({ cell, at }: { cell: number; at: Point }) { this.glide = this.held = null; this.set(viewWith(cell, at, { x: this.size.w / 2, y: this.size.h / 2 })); }
+
+  showAll(): void { this.glide = this.first = this.held = null; this.set(fitView(this.size, this.grid)); }
 
   /** The button "Вся карта" / "Ближе". */
   toggle(points: Point[], calm: boolean): void {

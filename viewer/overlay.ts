@@ -67,12 +67,36 @@ export function drawRoadPlan(ctx: Ctx, obs: Observation, path: Point[], plan: Ro
   if (text) tag(ctx, obs, last, text, bad);
 }
 
-/** Cells to erase. The ones that have to stay get a ring. */
+/** A closed lock on a dark plate: this road stays. */
+function lock(ctx: Ctx, { x, y }: Point): void {
+  disc(ctx, { x, y }, 0.33, INK);
+  ctx.beginPath();
+  ctx.arc(x, y - 0.05, 0.095, Math.PI, 0);
+  ctx.strokeStyle = CREAM;
+  ctx.lineWidth = 0.06;
+  ctx.stroke();
+  box(ctx, { x: x - 0.15, y: y - 0.05, w: 0.3, h: 0.22 }, 0.05, CREAM);
+}
+
+/** The cell of the keyboard: four corners, so that it differs from the ring of the mouse. */
+export function drawCursor(ctx: Ctx, { x, y }: Point): void {
+  ctx.beginPath();
+  for (const [i, j] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+    ctx.moveTo(x + i * 0.62, y + j * 0.3);
+    ctx.lineTo(x + i * 0.62, y + j * 0.62);
+    ctx.lineTo(x + i * 0.3, y + j * 0.62);
+  }
+  ctx.lineCap = ctx.lineJoin = "round";
+  for (const [color, width] of [[INK, 0.22], [CREAM, 0.11]] as const) { ctx.strokeStyle = color; ctx.lineWidth = width; ctx.stroke(); }
+  ctx.lineCap = "butt";
+}
+
+/** Cells to erase. The ones that have to stay get a lock. */
 export function drawErasePlan(ctx: Ctx, obs: Observation, cells: Point[], free: Point[], text: string): void {
   const going = new Set(free.map(key));
   const roads = new Set(obs.roads.map(key));
   for (const p of free) { ctx.globalAlpha = 0.55; disc(ctx, p, 0.42, BAD); ctx.globalAlpha = 1; cross(ctx, p, 0.15, CREAM); }
-  for (const p of cells) if (!going.has(key(p)) && roads.has(key(p))) ring(ctx, p, 0.36, CREAM);
+  for (const p of cells) if (!going.has(key(p)) && roads.has(key(p))) lock(ctx, p);
   if (text) tag(ctx, obs, cells[cells.length - 1], text, false);
 }
 

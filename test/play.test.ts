@@ -3,8 +3,8 @@ import { describe, test } from "node:test";
 import { createGame } from "../src/core.ts";
 import type { Command, Observation, Point } from "../src/types.ts";
 import {
-  aim, errorCell, explain, extendPath, isBetter, lineCells, MAPS, newConfig, parseResults, parseSave, planControl, planMotorway, planRemoval, planRoad, plural, readSeed,
-  resultText, saveText, Session, shortage, straightPath, tracePath,
+  aim, backupText, errorCell, explain, extendPath, isBetter, lineCells, lockedText, MAPS, newConfig, parseBackup, parseResults, parseSave, planControl, planMotorway, planRemoval, planRoad, plural, readSeed,
+  resultText, saveText, Session, shortage, straightPath, tracePath, worthKeeping,
 } from "../viewer/play.ts";
 import { findConnections, routePoints } from "../viewer/network.ts";
 
@@ -269,4 +269,25 @@ describe("saved game", () => {
     assert.equal(parseSave('{"version":1,'), null);
     assert.throws(() => new Session(createGame, { config: good.config, commands: [{ type: "unplace", at: p(1, 1) }] }));
   });
+});
+
+test("the replaced game is kept with its week and score", () => {
+  const session = new Session(createGame, { config: newConfig("delta", 7), commands: [] });
+  assert.equal(worthKeeping(session.observation), false, "a game that has not begun");
+  session.apply({ type: "step", ticks: 5 });
+  assert.equal(worthKeeping(session.observation), true);
+  assert.equal(worthKeeping({ ...session.observation, status: "lost" }), false);
+  const { tick, score, week } = session.observation, back = parseBackup(backupText(session.log, session.observation))!;
+  assert.deepEqual([back.week, back.score, back.log.config.map], [week, score, "delta"]);
+  assert.equal(new Session(createGame, back.log).observation.tick, tick);
+  for (const text of [null, "", "{", "7", "{}", '{"log":{}}', saveText(session.log)]) assert.equal(parseBackup(text), null);
+});
+
+test("the eraser counts the roads that stay", () => {
+  const roads = [p(1, 1), p(2, 1), p(3, 1), p(4, 1)], car = { id: 1, pos: p(2, 1) } as Observation["cars"][number];
+  const stage2 = { bridges: [], motorways: [{ id: 1, from: p(4, 1), to: p(9, 1) }] } as unknown as Observation["stage2"];
+  const obs = empty({ roads, cars: [car], stage2 }), { cells } = planRemoval(obs, [...roads, p(5, 1)]);
+  assert.deepEqual(cells, [p(1, 1), p(3, 1)]);
+  assert.equal(lockedText(obs, [...roads, p(5, 1)], cells), "занято грузовиками: 1, концы магистралей: 1");
+  assert.equal(lockedText(empty({ roads }), roads, roads), "");
 });

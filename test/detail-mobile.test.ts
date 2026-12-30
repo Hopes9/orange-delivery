@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { isDeepStrictEqual } from "node:util";
 import { createGame } from "../src/core.ts";
 import type { Command, Observation, Point } from "../src/types.ts";
-import { newConfig, planControl, planMotorway, planRoad } from "../viewer/play.ts";
+import { newConfig, planControl, planMotorway, planRoad, Session } from "../viewer/play.ts";
 import {
   connectedCells, edgeSpeed, eraseText, loupePlace, nextLesson, PixelRatio, snapEnd, snapErase, snapPlace, TOUCH, touchStart, touchTail, touchText,
   touchTrace, TouchTools, undoCommands, UndoStack, vibrate, wayAround,
@@ -379,6 +379,19 @@ describe("undo", () => {
     stack.note({ type: "build", path: line(P(3, 5), P(6, 5)) }, obs, road);
     stack.note({ type: "build", path: line(P(4, 5), P(5, 5)) }, road, structuredClone(road));
     assert.equal(stack.size, 1);
+  });
+  it("takes back the last road of a reloaded game, but not a road that was already taken back", () => {
+    const game = new Session(createGame, { config: newConfig("river", 50), commands: [] }), live = new UndoStack(), start = game.observation.roads.length;
+    const send = (cmd: Command) => { const before = game.observation, result = game.apply(cmd); if (result.ok) live.note(cmd, before, game.observation); return result; };
+    const free = (y: number): Point[] => line(P(1, y), P(3, y));
+    const rows = Array.from({ length: 20 }, (_, y) => y).filter((y) => planRoad(game.observation, free(y)).error === null && planRoad(game.observation, free(y)).bridges === 0).slice(0, 3);
+    assert.equal(rows.length, 3);
+    for (const y of rows) assert.ok(send({ type: "build", path: free(y) }).ok);
+    assert.equal(live.undo(game.observation, (cmd) => game.apply(cmd)), null);
+    const past = new UndoStack(), again = new Session(createGame, structuredClone(game.log), (cmd, before, after) => past.restore(cmd, before, after));
+    assert.equal(past.size, live.size);
+    while (past.size > 0) assert.equal(past.undo(again.observation, (cmd) => again.apply(cmd)), null);
+    assert.equal(again.observation.roads.length, start);
   });
   it("says why a road with a truck stays", () => {
     const after = withRoad(line(P(3, 5), P(10, 5)));

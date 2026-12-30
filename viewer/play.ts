@@ -172,6 +172,13 @@ export function planRemoval(obs: Observation, cells: Point[]): { cells: Point[];
   return { cells: free, error };
 }
 
+/** Why the roads of an eraser stroke stay, for example "занято грузовиками: 7". `free` are the cells that `planRemoval` allows. */
+export function lockedText(obs: Observation, cells: Point[], free: Point[]): string {
+  const roads = keys(obs.roads), going = keys(free), ends = keys((obs.stage2?.motorways ?? []).flatMap((m) => [m.from, m.to]));
+  const stay = cells.filter((p) => roads.has(key(p)) && !going.has(key(p))), held = stay.filter((p) => ends.has(key(p))).length;
+  return [stay.length > held ? `занято грузовиками: ${stay.length - held}` : "", held > 0 ? `концы магистралей: ${held}` : ""].filter(Boolean).join(", ");
+}
+
 function blockedBy(obs: Observation, cell: Point): string | null {
   const motorway = obs.stage2?.motorways.find((m) => samePoint(m.from, cell) || samePoint(m.to, cell));
   if (motorway) return `cell ${show(cell)} is an end of motorway ${motorway.id}`;
@@ -307,14 +314,15 @@ export class Session {
   private readonly game: Game;
   private readonly commands: Command[] = [];
 
-  /** Replays the commands of `log`. Throws if the core rejects one of them. */
-  constructor(createGame: CreateGame, log: Pick<GameLog, "config" | "commands">) {
+  /** Replays the commands of `log`. Throws if the core rejects one of them. `seen` gets every command with the state before and after it. */
+  constructor(createGame: CreateGame, log: Pick<GameLog, "config" | "commands">, seen?: (cmd: Command, before: Observation, after: Observation) => void) {
     this.config = log.config;
     this.game = createGame(log.config);
     this.observation = this.game.observe();
     for (const cmd of log.commands) {
-      const result = this.apply(cmd);
+      const before = this.observation, result = this.apply(cmd);
       if (!result.ok) throw new Error(result.error);
+      seen?.(cmd, before, this.observation);
     }
   }
 
@@ -352,6 +360,22 @@ export function parseSave(text: string): GameLog | null {
   const usable = Number.isSafeInteger(seed) && Number.isInteger(target) && MAPS.includes(map!)
     && width === STAGE2.width && height === STAGE2.height;
   return usable ? log as GameLog : null;
+}
+
+// ---- The game that a new one replaced ----
+/** One game is kept. The score and the week are stored beside the log, so the page can name the game without playing it. */
+export interface Backup { log: GameLog; week: number; score: number }
+
+/** Whether a game is worth keeping: it is not over and something has happened in it. */
+export const worthKeeping = (obs: Observation): boolean => obs.status === "playing" && (obs.tick > 0 || obs.edges.length > 0);
+
+export const backupText = (log: GameLog, { week, score }: Observation): string => JSON.stringify({ log, week, score } satisfies Backup);
+
+export function parseBackup(text: string | null): Backup | null {
+  let value: Partial<Backup> | null = null;
+  try { value = JSON.parse(text ?? "null"); } catch { return null; }
+  const log = value?.log ? parseSave(JSON.stringify(value.log)) : null;
+  return log && Number.isSafeInteger(value!.week) && Number.isSafeInteger(value!.score) ? { log, week: value!.week!, score: value!.score! } : null;
 }
 
 // ---- Best results ----
