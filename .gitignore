@@ -1,0 +1,12 @@
+# Only what the game needs is public: games are private, notes stay on this computer.
+/*
+!/.gitignore
+!/.github/
+!/README.md
+!/package.json
+!/src/
+!/test/
+!/tools/
+!/viewer/
+*.png
+.DS_Store

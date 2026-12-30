@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Апельсиновый рейс</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='9' r='6.5' fill='%23ff8f1c'/%3E%3Cellipse cx='11' cy='3' rx='3.4' ry='1.7' transform='rotate(-25 11 3)' fill='%234f9a3f'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/viewer/theme.css">
+<script type="module" src="/viewer/client.ts"></script>
+</head>
+<body data-mode="play">
+<header id="side">
+  <div class="brand"><h1 aria-label="Апельсиновый рейс"><span data-letters="АПЕЛЬСИНОВЫЙ"></span><span data-letters="РЕЙС"></span></h1><button type="button" id="title-orange"></button></div>
+  <div id="info" hidden>
+    <div class="score board"><span class="name">Доставлено</span><strong id="score"></strong><span id="goal"></span><div id="crates"></div></div>
+    <div class="week board"><div class="week-words"><span class="name">Неделя</span> <strong id="week"></strong></div><div id="week-dial"></div><div id="week-bar" class="play spoken"></div></div>
+    <div class="networks board" id="networks" role="group" aria-label="Сети">
+      <button type="button" data-color="red"><span>красная</span></button>
+      <button type="button" data-color="blue"><span>синяя</span></button>
+      <button type="button" data-color="green"><span>зелёная</span></button>
+      <button type="button" data-color="yellow"><span>жёлтая</span></button>
+      <button type="button" data-color="purple"><span>фиолетовая</span></button>
+    </div>
+  </div>
+  <div class="corner">
+    <button type="button" id="volume"></button>
+    <button type="button" id="menu" aria-controls="panel"></button>
+  </div>
+  <div id="panel" class="board">
+    <div class="actions">
+      <button type="button" id="new-game" class="play primary">Новая игра</button>
+      <div class="modes" role="group" aria-label="Режим">
+        <button type="button" id="mode-play" aria-pressed="true">Играть</button>
+        <button type="button" id="mode-watch" aria-pressed="false">Смотреть</button>
+      </div>
+    </div>
+    <dl class="watch">
+      <dt>Плитки</dt><dd id="tiles">0</dd>
+      <dt>Такт</dt><dd id="tick">0</dd>
+      <dt>Статус</dt><dd id="status"></dd>
+    </dl>
+    <section id="inventory" class="watch" hidden>
+      <dl>
+        <dt>Мосты</dt><dd id="item-bridge">0</dd>
+        <dt>Светофоры</dt><dd id="item-light">0</dd>
+        <dt>Кольца</dt><dd id="item-roundabout">0</dd>
+        <dt>Магистрали</dt><dd id="item-motorway">0</dd>
+      </dl>
+    </section>
+    <section class="legend">
+      <h2>Обозначения</h2>
+      <p><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="11.5" fill="#8a5a3c"/><circle cx="12" cy="12" r="10.5" fill="#fff3d9"/><circle cx="12" cy="12.5" r="8.3" fill="#d9611a"/><circle cx="11.4" cy="11.8" r="7.3" fill="#ff8f1c"/><circle cx="9.3" cy="9.6" r="2.6" fill="#ffcf7a"/><ellipse cx="15" cy="5.4" rx="4" ry="2" transform="rotate(-28 15 5.4)" fill="#4f9a3f"/></svg>заказ ждёт</p>
+      <p><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="11.5" fill="#82b8ff"/><circle cx="12" cy="12" r="9.3" fill="#4a2a2e"/><circle cx="12" cy="12" r="6.6" fill="#ff8f1c"/><circle cx="9.8" cy="9.8" r="2.1" fill="#ffcf7a"/></svg>грузовик уже едет</p>
+      <p><svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="#2d1a32" stroke-width="6"/><path d="M12 3a9 9 0 0 1 0 18" stroke="#ff8a1c" stroke-width="3.6"/></svg>время до проигрыша</p>
+    </section>
+  </div>
+</header>
+<main id="stage">
+  <canvas id="board" role="img" aria-label="Карта игры" hidden></canvas>
+  <p id="paused" class="play" hidden><i></i><i></i><span>Пауза</span></p>
+  <div id="toast" class="play" role="status" hidden></div>
+  <section id="result" class="play" aria-labelledby="result-title" hidden>
+    <h2 id="result-title"></h2>
+    <div class="board">
+    <p id="result-why"></p>
+    <p id="result-text"></p>
+    <p id="result-best"></p>
+    <ul id="result-trips" aria-label="Рейсы по сетям"></ul>
+    <button type="button" id="result-new" class="primary">Новая игра</button>
+    <button type="button" id="result-again" class="plain">Та же карта ещё раз</button>
+    <p class="game-number">Номер партии <output id="result-seed"></output><button type="button" id="result-copy">Скопировать</button></p>
+    </div>
+  </section>
+</main>
+<footer id="dock" class="play">
+  <div class="tray board">
+  <div class="tools" role="group" aria-label="Инструмент">
+    <button type="button" data-tool="road" data-key="1" aria-pressed="true" title="Дорога. Клавиша 1"><i data-icon="road"></i><span>Дорога</span><b class="count" id="count-road" data-count></b><b class="count bridges" id="count-bridge"><i data-icon="bridge"></i><em data-count></em></b><kbd>1</kbd></button>
+    <button type="button" data-tool="erase" data-key="2" aria-pressed="false" title="Ластик. Клавиша 2"><i data-icon="erase"></i><span>Ластик</span><kbd>2</kbd></button>
+    <button type="button" data-tool="light" data-key="3" aria-pressed="false" title="Светофор. Клавиша 3"><i data-icon="light"></i><span>Светофор</span><b class="count" id="count-light" data-count></b><kbd>3</kbd></button>
+    <button type="button" data-tool="roundabout" data-key="4" aria-pressed="false" title="Кольцо. Клавиша 4"><i data-icon="roundabout"></i><span>Кольцо</span><b class="count" id="count-roundabout" data-count></b><kbd>4</kbd></button>
+    <button type="button" data-tool="motorway" data-key="5" aria-pressed="false" title="Магистраль. Клавиша 5"><i data-icon="motorway"></i><span>Магистраль</span><b class="count" id="count-motorway" data-count></b><kbd>5</kbd></button>
+  </div>
+  <p id="hint" role="status"></p>
+  </div>
+  <div class="control">
+    <div class="zoom" role="group" aria-label="Карта">
+      <button type="button" id="zoom-out" data-icon="minus" title="Отдалить карту" aria-label="Отдалить карту"></button>
+      <button type="button" id="zoom-in" data-icon="plus" title="Приблизить карту" aria-label="Приблизить карту"></button>
+      <button type="button" id="zoom-whole" title="Вся карта" aria-label="Вся карта"></button>
+    </div>
+    <div class="speeds" role="group" aria-label="Скорость игры">
+      <button type="button" data-pace="1" title="Скорость 1x" aria-pressed="true">1x</button>
+      <button type="button" data-pace="2" title="Скорость 2x" aria-pressed="false">2x</button>
+      <button type="button" data-pace="4" title="Скорость 4x" aria-pressed="false">4x</button>
+      <button type="button" data-pace="8" title="Скорость 8x" aria-pressed="false">8x</button>
+    </div>
+    <button type="button" id="pause" class="primary" title="Клавиша Пробел"><svg viewBox="0 0 16 16" aria-hidden="true"><path class="go" d="M3.5 1.5v13L14 8z"/><path class="stop" d="M2.5 1.5h4v13h-4zM9.5 1.5h4v13h-4z"/></svg><span>Начать</span></button>
+  </div>
+  <section id="offer" aria-labelledby="offer-title" hidden>
+    <h2 id="offer-title"></h2>
+    <button type="button" id="offer-0" data-key="Q"></button>
+    <button type="button" id="offer-1" data-key="E"></button>
+  </section>
+</footer>
+<footer id="watch-dock" class="watch board">
+  <select id="game" aria-label="Запись партии" disabled></select>
+  <button type="button" id="play" class="primary" disabled>Пуск</button>
+  <button type="button" id="restart" disabled>Сначала</button>
+  <div class="speeds" role="group" aria-label="Скорость записи">
+    <button type="button" data-speed="1" aria-pressed="true">1x</button>
+    <button type="button" data-speed="4" aria-pressed="false">4x</button>
+    <button type="button" data-speed="16" aria-pressed="false">16x</button>
+    <button type="button" data-speed="64" aria-pressed="false">64x</button>
+  </div>
+  <input id="timeline" type="range" min="0" max="0" value="0" step="1" aria-label="Такт партии" disabled>
+  <label id="motorways-label" hidden><input id="motorways" type="checkbox" checked> Магистрали</label>
+  <label><input id="live" type="checkbox"> Прямой эфир</label>
+  <section id="choice" class="board" hidden>
+    <h2 id="choice-title"></h2>
+    <p id="option-0"></p>
+    <p id="option-1"></p>
+  </section>
+  <p id="note" role="status"></p>
+</footer>
+<dialog id="setup" aria-labelledby="setup-title" data-view="title">
+  <canvas id="title-scene" role="img" aria-label="Апельсиновый рейс"></canvas>
+  <form method="dialog">
+    <h2 id="setup-title">Новая игра</h2>
+    <div class="maps" role="radiogroup" aria-label="Карта">
+      <label class="board"><input type="radio" name="map" value="river" checked><canvas width="400" height="250"></canvas><b>Река</b><small data-best="river"></small></label>
+      <label class="board"><input type="radio" name="map" value="delta"><canvas width="400" height="250"></canvas><b>Дельта</b><small data-best="delta"></small></label>
+      <label class="board"><input type="radio" name="map" value="lake"><canvas width="400" height="250"></canvas><b>Озеро</b><small data-best="lake"></small></label>
+    </div>
+    <menu>
+      <button id="setup-start" class="primary" value="start"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 1.500v13L14.5 8z"/></svg><span>Начать рейс</span></button>
+      <button type="button" id="setup-cancel" class="plain">Отмена</button>
+      <p id="setup-warning">Новый рейс заменит начатую партию.</p>
+    </menu>
+    <details id="setup-help">
+      <summary>Правила, управление, номер партии</summary>
+      <div class="sheet">
+      <p>Соедините фермы с рынками того же цвета. Грузовики сами развезут апельсины. Если на рынке долго лежит больше 6 заказов, партия проиграна.</p>
+      <table id="key-help">
+        <tbody>
+        <tr><td><kbd>1</kbd> … <kbd>5</kbd></td><td>инструменты</td><td><kbd>Пробел</kbd></td><td>пауза</td></tr>
+        <tr><td><kbd>Shift</kbd></td><td>прямая дорога, шаг 45°</td><td><kbd>−</kbd> <kbd>+</kbd></td><td>скорость</td></tr>
+        <tr><td>колесо с <kbd>Ctrl</kbd></td><td>приблизить карту</td><td>правая кнопка</td><td>ластик</td></tr>
+        <tr><td>стрелки</td><td>сдвинуть карту</td><td><kbd>Esc</kbd></td><td>отменить план</td></tr>
+        <tr><td><kbd>Ctrl</kbd> <kbd>Z</kbd></td><td>отменить действие</td><td><kbd>M</kbd></td><td>громкость звука</td></tr>
+        </tbody>
+      </table>
+      <table id="touch-help"><tbody></tbody></table>
+      <label class="seed">Номер партии <input id="seed" inputmode="numeric" autocomplete="off" placeholder="случайный"></label>
+      </div>
+    </details>
+    <p id="setup-error" role="alert"></p>
+  </form>
+</dialog>
+</body>
+</html>

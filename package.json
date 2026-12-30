@@ -1,0 +1,11 @@
+{
+  "name": "orange-delivery",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --experimental-strip-types --no-warnings --test test/*.test.ts",
+    "play": "node --experimental-strip-types --no-warnings src/cli.ts",
+    "view": "node --experimental-strip-types --no-warnings viewer/server.ts",
+    "build": "node --experimental-strip-types --no-warnings tools/build.ts"
+  }
+}
