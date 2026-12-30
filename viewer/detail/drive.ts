@@ -13,24 +13,27 @@ const BRAKE = 0.085, LATE_BRAKE = 0.155, HARD_BRAKE = 0.17; // the planned braki
 const DECK = 0.62, DECK_START = 0.075, DECK_BRAKE = 0.1; // on a motorway
 const LOT = 0.235, LOT_CREEP = 0.2;     // the least speed on the way to a counter, and at the counter for a very late truck
 const TURN = 0.7, TURN_LOT = 0.48, SIDE = 0.1; // radians per tick on a road and at a market, and speed squared times the bend of the way
-const QUICK = 2.8, QUICK_2X = 1.5;       // bends are this much faster from 4x on, and at 2x
+const QUICK_8X = 1.1, QUICK = 2.8, QUICK_2X = 1.5; // bends are this much faster at 8x, 4x and 2x
 const SHARP = 6;                         // radians per cell, the sharpest turn of a truck
 const GATE = 0.11, HOMEWARD = 0.3;       // speed through the door of a farm, and of the place that the core gives behind the last border
-const CLOSE = 0.05;                      // a truck in free traffic drives this far behind the place that the core gives
+const CLOSE = 0.5;                       // a truck in free traffic drives this far behind the place that the core gives
 const DWELL = 1.8, SHORT_DWELL = 1, LEAST_DWELL = 0.7, UNLOAD = 0.6; // ticks at the counter: on time, late, very late; and until the load leaves
 const RING = ROUNDABOUT_LANE - 0.025, BAY = LANE; // radius around an island and around the counter
 const AXLE = TRUCK.length * 0.224;       // from the middle of a truck to an axle
 const STEP = 0.04, PARTS = 5;            // between the points of a way, and steps of the calculation in a tick
-const AHEAD = 8, GRAIN = 0.12, FAR_GRAIN = 0.3; // places that a driver looks ahead, and the way between them, on a road and on a motorway
-const LATE = 0.6, TOO_LATE = 0.9;        // cells behind the core from which a truck ignores crossing trucks, and the truck in front
-const MOST = 1.3, MOST_DECK = 2.5;       // the same if it would stop inside the truck in front
+const AHEAD = 12, GRAIN = 0.12, FAR_GRAIN = 0.3; // places that a driver looks ahead, and the way between them, on a road and on a motorway
 const BEFORE_LOT = 0.5;                  // a truck on its way to a market counts as this much later, because it loses time there
-const PUSH = 0.24, PATIENCE = 4, PASSING = 6; // speed of a very late truck past others, ticks before a stopped one does the same, and for how long
-const WAIT = 0.1, NARROW = 0.3;          // a truck stops this far before a junction, and before one with a sharp arm beside it
+const PUSH = 0.24, PASSING = 6;          // speed of a very late truck, and the ticks in which one may drive past the truck that blocks it
+const PATIENCE = 4, LATEST = 2.3, LATEST_IN_LANE = 2.4; // trucks that wait for each other do so after this many ticks, any other one when it stands this many cells behind the core
+const WAIT = 0.33, NARROW = 0.5;         // a truck stops this far before a junction, and before one with a sharp arm beside it
+const SPACE = 0.1, BOX = 0.8;            // room in front of the place that another truck needs, and from a stop line to such a place: it waits at the line
 const MEMORY = 24, KEEP = 20;            // ticks for which places of the core and moments are kept
 const FADE = 2;                          // ticks in which a truck disappears that the core took away
 const CAB_LEAD = Math.PI / 18;           // the most that the cab turns ahead of the bed
-const LONG = TRUCK.length / 2 + 0.02, WIDE = TRUCK.width / 2 - 0.02; // half a truck: a gap of 0.04 in front and behind, trucks in two lanes may brush
+const SOFT_2X = 0.18, SOFT_4X = 0.35, SOFT_8X = 0.5; // at these paces a corner is cut from this far before it to this far behind it
+const SPIN = 24 * Math.PI / 180 * 6, LOT_SPIN = 45 * Math.PI / 180 * 6; // the most that a truck turns, in radians per 0.1 s of real time: 24 and 45 degrees in a picture
+const LOT_SLIP = Math.PI / 9;            // the most that a truck at a market may point away from its way
+const CROSS = 0.25, LONG = TRUCK.length / 2 + 0.02, WIDE = TRUCK.width / 2 - 0.02; // half a truck, shorter for one that crosses: a gap of 0.04 in front and behind, trucks in two lanes may brush
 type P = [number, number];
 
 const TAU = Math.PI * 2;
@@ -183,13 +186,15 @@ class Track {
   way: Way; legs: Leg[] = [];
   s = 0; v = 0; ref = 0;             // the drawn place, its speed and the place that the core gives
   shown = new Float64Array(PARTS + 1); speeds = new Float64Array(PARTS + 1); // of the newest tick
+  soft = new Float64Array(PARTS + 1); face = new Float64Array(PARTS + 1).fill(NaN); // half the part of the way that a corner is cut over, and the drawn direction
   halt: { at: number; since: number; } | null = null;
   decks: P[] = [];                   // parts of the way on a motorway
   lots: P[] = [];                    // parts at a market
   back = 0;                          // a truck that has to wait stops this far before the end of its way
   slows: P[] = [];                   // parts with the speed of a gate
   block = Infinity; hold = false;    // another truck is in the way
-  stuck = 0; pushes = -Infinity;     // ticks behind another truck, and until when it drives on through it
+  lines: number[] = [];              // places before junctions where a truck waits
+  waitsFor: Track[] = []; stuck = 0; queues = false; passes = false; pushes = -Infinity;     // ticks behind another truck, and until when it drives on through it
   loaded = false; unloadAt = Infinity; stopAt = Infinity; leaveAt = -Infinity; endsHome = false; arrived = false;
   next: Track | null = null;         // the next trip, while the truck still drives home
   goneAt = Infinity;
@@ -197,9 +202,11 @@ class Track {
   twist = 0; twistAt = 0;
   past: number[] = [];               // the last places of the core, in its cells, newest last
   // Places ahead, for the search of trucks in the way.
-  px = new Float64Array(AHEAD + 1); py = new Float64Array(AHEAD + 1); pc = new Float64Array(AHEAD + 1); ps = new Float64Array(AHEAD + 1); high: boolean[] = []; count = 0; grain = GRAIN;
+  px = new Float64Array(AHEAD); py = new Float64Array(AHEAD); pc = new Float64Array(AHEAD); ps = new Float64Array(AHEAD); high = new Float64Array(AHEAD); count = 0; grain = GRAIN;
   constructor(car: Car, start: P) { this.car = car; this.way = new Way(start); }
   leg(s: number): Leg { const { legs } = this; for (let i = legs.length - 1; i > 0; i--) if (legs[i].s0 <= s + 1e-9) return legs[i]; return legs[0]; }
+  /** Whether a line where it may wait lies before the place `k` ahead. */
+  outside(k: number): boolean { return this.lines.some((l) => l >= this.s - 0.03 && l < this.s + k * this.grain); }
   /** What is left at `s` of a sudden turn. It goes away while the truck drives. */
   twisted(s: number): number { return this.twist === 0 ? 0 : this.twist * clamp(1 - (s - this.twistAt) / 0.35, 0, 1); }
   /** The tick when the core was or will be at the place `u`. */
@@ -210,6 +217,8 @@ class Track {
     while (i > 0 && past[i - 1] > u) i--;
     return i === 0 ? tick - n - (past[0] - u) / CRUISE : tick - (n - 1 - i) - (past[i] - u) / (past[i] - past[i - 1]);
   }
+  /** Cells of the core between the drawn place and `ref`. A trip that began before the truck was at home counts too. */
+  late(ref = this.ref): number { return this.cells(ref) - this.cells(this.s) + (this.next ? this.next.cells(this.next.ref) : 0); }
   /** The place `s` in cells of the core. */
   cells(s: number): number { const { s0, s1, u0, u1 } = this.leg(s); return s1 - s0 < 1e-9 ? u1 : u0 + (u1 - u0) * Math.min(1, (s - s0) / (s1 - s0)); }
 }
@@ -246,21 +255,50 @@ export class Drive {
     for (const t of this.tracks.values()) for (const x of [t, t.next]) if (x) { x.past.push(x.cells(x.ref)); if (x.past.length > MEMORY) x.past.shift(); }
     this.yield();
     const list = [...this.tracks];
-    for (const [, t] of list) { t.shown[0] = t.s; t.speeds[0] = t.v; }
+    for (const [, t] of list) { t.shown[0] = t.s; t.speeds[0] = t.v; t.soft[0] = t.soft[PARTS]; t.face[0] = t.face[PARTS]; }
     for (let i = 1; i <= PARTS; i++) {
       for (const [id, t] of list) {
         const was = refs.get(t) ?? t.ref;
         this.move(id, t, obs.tick - 1 + i / PARTS, was + (t.ref - was) * i / PARTS, t.ref - was);
         t.shown[i] = t.s; t.speeds[i] = t.v;
+        this.steer(t, i);
       }
     }
     for (const [, t] of list) { // nobody waits for ever, the core may already have sent the truck to its next trip
       t.stuck = t.block < Infinity && t.v < 0.02 ? t.stuck + 1 : 0;
-      if (t.stuck >= PATIENCE && t.way.end - t.back - t.s > 0.05) { t.stuck = 0; t.pushes = obs.tick + PASSING; }
     }
+    for (const [, t] of list) if (t.stuck > 0 && t.late() > (t.queues ? LATEST_IN_LANE : LATEST)) { t.stuck = 0; t.pushes = obs.tick + PASSING; t.passes = t.queues; }
+    this.untie(list.map((x) => x[1]));
     for (const [, t] of list) { t.way.trim(t.s); while (t.legs.length > 1 && t.legs[1].s0 < t.s - 0.5) t.legs.shift(); }
   }
 
+  /** Trucks that wait for each other in a ring would stand for ever. The one that the core has sent farthest drives on. */
+  private untie(all: Track[]): void {
+    const seen = new Set<Track>();
+    for (const first of all) {
+      if (seen.has(first)) continue;
+      const path: Track[] = [];
+      const visit = (t: Track): boolean => {
+        const i = path.indexOf(t);
+        if (i >= 0) {
+          const ring = path.slice(i);
+          if (ring.some((x) => x.stuck < PATIENCE)) return false;
+          let best = ring[0], most = -1; if (ring.every((x) => x.queues)) return false;
+          for (const x of ring) { const late = x.late(); if (!x.queues && late > most) { most = late; best = x; } }
+          best.pushes = this.tick + PASSING; best.stuck = 0; best.passes = false;
+          return true;
+        }
+        if (seen.has(t)) return false;
+        seen.add(t); path.push(t);
+        for (const o of t.waitsFor) if (visit(o)) { path.pop(); return true; }
+        path.pop();
+        return false;
+      };
+      visit(first);
+    }
+  }
+
+  private order = new Map<string, Track>();
   /** The map. It is read again only when it changed. */
   private look(obs: Observation, graph?: RoadGraph): void {
     let sum = 0;
@@ -329,7 +367,7 @@ export class Drive {
     this.tracks.set(car.id, next);
     this.refer(next, part);
     if (!houses.has(key(from)) || part > 0.5) { // seen for the first time on its way
-      next.s = next.ref;
+      next.s = Math.min(next.ref, next.way.end - next.back);
       next.v = car.waiting > 0 || markets.has(key(from)) ? 0 : Math.min(CRUISE, next.way.speed(next.s));
       if (next.halt && next.halt.at < next.s - 0.02) next.halt = null;
       next.loaded = car.status === "toBuilding" || next.halt !== null;
@@ -414,6 +452,7 @@ export class Drive {
       t.halt = { at: way.end, since: Infinity };
       u += half; free = true;
     }
+    if (t.back > 0) { t.lines = t.lines.filter((l) => l > t.s - 0.05); t.lines.push(way.end - t.back); }
     t.legs.push({ name: `${name}>${key(b)}`, s0, s1: way.end, u0, u1: u0 + u, free });
     way.finish(s0, (s) => (t.decks.some(([p, q]) => s > p && s < q) ? DECK : t.slows.some(([p, q]) => s > p && s < q) ? GATE : FASTEST), (s) => (t.lots.some(([p, q]) => s > p && s < q) ? TURN_LOT : TURN));
     if (looked !== null) { t.twist = turn(way.at(t.s).angle, looked); t.twistAt = t.s; } // the new way may turn a truck at its start
@@ -484,24 +523,24 @@ export class Drive {
 
   // ---- Trucks in the way ----
   private yield(): void {
-    const all: Track[] = [], { houses, ends: ramps } = this.world!;
+    const all: Track[] = [], { houses } = this.world!;
     for (const t of this.tracks.values()) {
-      t.block = Infinity; t.hold = false; t.count = 0; t.grain = t.v > FASTEST ? FAR_GRAIN : GRAIN;
+      t.block = Infinity; t.hold = false; t.waitsFor.length = 0; t.queues = false; t.count = 0; t.grain = t.v > FASTEST ? FAR_GRAIN : GRAIN;
       if (t.goneAt < Infinity) continue;
       const { way } = t, end = Math.min(way.end, t.halt ? t.halt.at : Infinity);
       for (let k = 0; k < AHEAD; k++) {
         const s = t.s + k * t.grain;
         if (k > 0 && s > end + 0.02) break;
         const p = way.at(s), cell = `${Math.round(p.x)},${Math.round(p.y)}`;
-        if (houses.has(cell)) { if (k === 0) { t.px[0] = NaN; t.count = 1; continue; } break; }
+        const deck = t.decks.some(([a, b]) => s > a && s < b);
+        if (!deck && houses.has(cell) && Math.hypot(p.x - Math.round(p.x), p.y - Math.round(p.y)) < 0.3) { if (k === 0) { t.px[0] = NaN; t.count = 1; continue; } break; }
         t.px[k] = p.x; t.py[k] = p.y; t.pc[k] = Math.cos(p.angle); t.ps[k] = Math.sin(p.angle);
-        t.high[k] = ramps.has(cell) || t.decks.some(([a, b]) => s > a && s < b);
+        t.high[k] = heightAt(t, s);
         t.count = k + 1;
       }
-      const p = way.at(Math.max(t.s, t.halt ? t.halt.at : way.end - t.back)); // where it has to stop
-      t.px[AHEAD] = p.x; t.py[AHEAD] = p.y; t.pc[AHEAD] = Math.cos(p.angle); t.ps[AHEAD] = Math.sin(p.angle);
       all.push(t);
     }
+    const fresh = new Map<string, Track>(), pairOf = (a: Track, b: Track): string => `${a.car.id} ${b.car.id}`;
     for (let i = 0; i < all.length; i++) for (let j = 0; j < i; j++) {
       const a = all[i], b = all[j];
       const pa = Number.isNaN(a.px[0]) ? 1 : 0, pb = Number.isNaN(b.px[0]) ? 1 : 0;
@@ -510,27 +549,49 @@ export class Drive {
       if (Math.abs(a.px[pa] - b.px[pb]) > reach || Math.abs(a.py[pa] - b.py[pb]) > reach) continue;
       let ka = AHEAD, kb = AHEAD; // the first place of each one that the other one needs
       for (let k = pa; k < a.count; k++) for (let m = pb; m < b.count; m++) {
-        if ((k >= ka && m >= kb) || a.high[k] !== b.high[m] || !touch(a, k, b, m)) continue;
+        if ((k >= ka && m >= kb) || Math.abs(a.high[k] - b.high[m]) > 0.6 || !touch(a, k, b, m)) continue;
         ka = Math.min(ka, k); kb = Math.min(kb, m);
       }
       if (ka === AHEAD) continue;
       let waits: Track, at: number;
-      if (behind(a, b)) { waits = a; at = ka; }
-      else if (behind(b, a)) { waits = b; at = kb; }
+      let crosses = false, lane = false;
+      const heldA = idle(a), heldB = idle(b), pair = pairOf(a, b);
+      if (heldA && heldB) continue;
+      if (behind(a, b)) { waits = a; at = ka; lane = true; }
+      else if (behind(b, a)) { waits = b; at = kb; lane = true; }
+      else if (heldA || heldB) { // one stands where the core holds it, only its place counts
+        const goes = heldA ? b : a, stands = heldA ? a : b;
+        if (Number.isNaN(stands.px[0])) continue;
+        let k = Number.isNaN(goes.px[0]) ? 1 : 0;
+        while (k < goes.count && !(Math.abs(goes.high[k] - stands.high[0]) < 0.6 && touch(goes, k, stands, 0))) k++;
+        if (k === goes.count) continue;
+        waits = goes; at = k;
+        if (k === 0 && leaves(goes, stands)) continue;
+      }
       else if (ka === 0 && kb > 0) { waits = b; at = kb; }
       else if (kb === 0 && ka > 0) { waits = a; at = ka; }
       else { // both ways cross: the one goes first that the core lets through first
-        const ta = a.passed(a.cells(a.s + ka * a.grain), this.tick), tb = b.passed(b.cells(b.s + kb * b.grain), this.tick);
-        if (ta < tb || (ta === tb && a.car.id < b.car.id)) { waits = b; at = kb; } else { waits = a; at = ka; }
+        let first = this.order.get(pair);
+        if (first !== a && first !== b) {
+          const ta = a.passed(a.cells(a.s + ka * a.grain), this.tick), tb = b.passed(b.cells(b.s + kb * b.grain), this.tick);
+          first = ta < tb || (ta === tb && a.car.id < b.car.id) ? a : b;
+          const la = a.outside(ka), lb = b.outside(kb);
+          if (la !== lb) first = la ? b : a; // who is in the junction leaves it first
+        }
+        fresh.set(pair, first);
+        if (first === a) { waits = b; at = kb; } else { waits = a; at = ka; }
+        crosses = true;
       }
-      const other = waits === a ? b : a, follows = (waits === a ? kb : ka) === 0, far = waits.cells(waits.ref) - waits.cells(waits.s);
-      const late = far + (waits.halt ? BEFORE_LOT : 0), ends = follows && touch(waits, AHEAD, other, 0); // it would stop where the other one stands
-      if (follows && at === 0 && !ends && other.v < 0.02) continue; // it already drives past a standing truck, stopping would keep it there
-      // A late truck drives on, but not to a place where the other one stands.
-      if ((late > (follows ? TOO_LATE : LATE) || waits.pushes > this.tick) && !(ends && far < (other.high[0] ? MOST_DECK : MOST))) continue;
-      waits.block = Math.min(waits.block, waits.s + Math.max(0, at * waits.grain - (waits.grain > GRAIN ? 0.3 : 0.1)));
-      if (follows && at * waits.grain < 0.75 && other.v < 0.06 && late < 0.4) waits.hold = true;
+      const other = waits === a ? b : a, follows = (waits === a ? kb : ka) === 0, late = waits.late() + (waits.halt ? BEFORE_LOT : 0);
+      if (waits.pushes > this.tick && !(lane && !waits.passes)) continue;
+      if (lane) waits.queues = true;
+      waits.waitsFor.push(other);
+      let block = waits.s + Math.max(0, (at - 1) * waits.grain - SPACE);
+      for (const l of waits.lines) if (l >= waits.s - 0.01 && l < block && block - l < (crosses ? BOX : 0)) { block = l; break; }
+      waits.block = Math.min(waits.block, block);
+      if (follows && at * waits.grain < 0.75 && other.v < 0.06 && late < 1) waits.hold = true;
     }
+    this.order = fresh;
   }
 
   // ---- One step ----
@@ -547,7 +608,7 @@ export class Drive {
       t.next = null;
     }
     const { halt } = t;
-    const late = Math.max(0, t.cells(ref) - t.cells(t.s));
+    const late = Math.max(0, t.late(ref));
     if (halt && t.s >= halt.at - 0.012) {
       if (halt.since === Infinity) { halt.since = now; t.stopAt = now; this.say("stop", t, id, now); }
       t.v = 0;
@@ -557,11 +618,11 @@ export class Drive {
       t.halt = null; t.leaveAt = now;
       this.say("leave", t, id, now);
     }
-    const stop = Math.min(t.car.waiting > 0 && !t.endsHome ? clamp(way.end - t.back, t.s + t.v * t.v / (2 * HARD_BRAKE), way.end) : way.end, t.halt ? t.halt.at : Infinity), gap = Math.max(0, stop - t.s), hurry = clamp((late - 1.05) / 0.4, 0, 1);
+    const stop = Math.min(!t.endsHome ? clamp(way.end - t.back, t.s + t.v * t.v / (2 * HARD_BRAKE), way.end) : way.end, t.halt ? t.halt.at : Infinity), gap = Math.max(0, stop - t.s), hurry = clamp((late - 1.05) / 0.4, 0, 1);
     if (t.hold && t.v < 0.01) { t.v = 0; return; }
     const leg = t.leg(t.s);
     const inLot = t.lots.some(([a, b]) => t.s > a && t.s < b);
-    const top = way.speed(t.s) * (this.pace >= 4 ? QUICK : this.pace >= 2 ? QUICK_2X : 1) * (inLot ? 1 + LOT_RUSH * hurry : 1 + 0.5 * clamp(late - 0.4, 0, 1)), deck = way.speed(t.s) > FASTEST, free = leg.free || t.legs[t.legs.length - 1].free;
+    const top = way.speed(t.s) * (this.pace >= 8 ? QUICK_8X : this.pace >= 4 ? QUICK : this.pace >= 2 ? QUICK_2X : 1) * (inLot ? 1 + LOT_RUSH * hurry : 1 + 0.5 * clamp(late - 0.4, 0, 1)), deck = way.speed(t.s) > FASTEST, free = leg.free || t.legs[t.legs.length - 1].free;
     let cap = deck ? DECK + DECK_RUSH * hurry : CRUISE + (FASTEST - CRUISE) * clamp((late - 0.1) / 0.9, 0, 1) + RUSH * hurry;
     if (free && t.halt && !deck) cap = Math.max(cap, LOT);
     if (t.next) cap = Math.max(cap, FASTEST);
@@ -569,12 +630,24 @@ export class Drive {
     let want = Math.max(0, Math.min(cap, top));
     if (!t.endsHome) want = Math.min(want, Math.sqrt(2 * BRAKE * gap));
     want = Math.min(want, Math.sqrt(2 * BRAKE * Math.max(0, t.block - t.s)));
-    if (hurry > 0.4) want = Math.max(want, Math.min(inLot ? LOT_CREEP : PUSH * (hurry - 0.4) / 0.6, Math.sqrt(2 * LATE_BRAKE * gap)));
-    const start = (deck ? DECK_START : t.loaded ? START_LOADED : START) * (1 + late * HURRY + HURRY_MORE * hurry);
+    if (hurry > 0.4) want = Math.max(want, Math.min(inLot ? LOT_CREEP : PUSH * (hurry - 0.4) / 0.6, Math.sqrt(2 * LATE_BRAKE * Math.min(gap, Math.max(0, t.block - t.s)))));
+    const start = (deck ? DECK_START : t.loaded ? START_LOADED : START) * (1 + Math.min(late, 1.4) * HURRY + HURRY_MORE * hurry);
     const v = want > t.v ? Math.min(want, t.v + start * dt) : Math.max(want, t.v - HARD_BRAKE * dt);
-    const by = Math.min(gap, (t.v + v) / 2 * dt);
+    const by = Math.min(gap, Math.max(0, t.block - t.s), (t.v + v) / 2 * dt);
     t.v = by < 1e-6 && gap < 1e-4 ? 0 : v;
     t.s += by;
+  }
+
+  /** How the truck is drawn: at a high pace it cuts corners wide, and it turns only so far in a real second. */
+  private steer(t: Track, i: number): void {
+    const { way, s } = t, most = this.pace >= 8 ? SOFT_8X : this.pace >= 4 ? SOFT_4X : this.pace >= 2 ? SOFT_2X : 0;
+    let room = Math.min(most, way.end - s, s - way.first * STEP), lot = false;
+    for (const [a, b] of t.lots) { if (s > a && s < b) lot = true; room = Math.min(room, Math.max(a - s, s - b)); }
+    const was = t.soft[i - 1], step = Math.abs(s - t.shown[i - 1]);
+    t.soft[i] = clamp(Math.min(room, was + step * 0.6), 0, most);
+    const aim = middleOf(way, s, t.soft[i]).angle + t.twisted(s), last = t.face[i - 1], spin = (lot ? LOT_SPIN : SPIN) / (this.pace * PARTS);
+    t.face[i] = Number.isNaN(last) ? aim : last + clamp(turn(last, aim), -spin, spin);
+    if (lot) t.face[i] = aim + clamp(turn(aim, t.face[i]), -LOT_SLIP, LOT_SLIP); // the wheels stay on the asphalt
   }
 
   /** The core took the truck `t` away. If its load was already counted, it is unloaded now, so nothing is lost. */
@@ -599,14 +672,14 @@ export class Drive {
     const u = clamp(tick - this.tick + 1, 0, 1) * PARTS, i = Math.min(PARTS - 1, Math.floor(u)), f = u - i;
     const s = t.shown[i] + (t.shown[i + 1] - t.shown[i]) * f, speed = t.speeds[i] + (t.speeds[i + 1] - t.speeds[i]) * f;
     if (t.endsHome && s >= t.way.end - 1e-6) return null;
-    const { x, y, angle: along } = t.way.at(s), angle = along + t.twisted(s), fade = t.goneAt === Infinity ? 1 : clamp(1 - (tick - t.goneAt) / FADE, 0, 1);
+    const along = t.way.at(s).angle, { x, y } = middleOf(t.way, s, t.soft[i] + (t.soft[i + 1] - t.soft[i]) * f);
+    const p = t.face[i], q = t.face[i + 1], angle = Number.isNaN(q) ? along + t.twisted(s) : Number.isNaN(p) ? q : p + turn(p, q) * f, fade = t.goneAt === Infinity ? 1 : clamp(1 - (tick - t.goneAt) / FADE, 0, 1);
     const lead = calm ? 0 : clamp(turn(along, t.way.at(s + 0.14).angle) * 0.6, -CAB_LEAD, CAB_LEAD);
     const slowing = (t.speeds[i + 1] - t.speeds[i]) * PARTS < -0.04;
     const loaded = t.unloadAt === Infinity ? t.loaded : tick < t.unloadAt;
     const stage: Stage = tick >= t.stopAt && tick < (t.leaveAt >= t.stopAt ? t.leaveAt : Infinity) ? "unloading" : t.endsHome && t.way.end - s < 0.5 ? "home"
       : speed < 0.01 ? "waiting" : tick - t.leaveAt < 8 && t.leaveAt > 0 ? "leaving" : "driving";
-    let height = 0;
-    for (const [a, b] of t.decks) height = Math.max(height, clamp(Math.min(s - a, b - s) / 0.8, 0, 1));
+    const height = heightAt(t, s);
     return { x, y, angle, cab: angle + lead, speed, braking: slowing || speed < 0.01, stage, loaded, height, fade };
   }
 
@@ -617,7 +690,22 @@ export class Drive {
   onMotorway(id: number): boolean { const t = this.tracks.get(id); return !!t && t.decks.some(([a, b]) => (t.ref > a - 0.2 && t.ref < b + 0.6) || (t.s > a && t.s < b)); }
 
   /** How many cells of its way in the core a truck is behind the place that the core gives, at the end of the newest tick. */
-  behind(id: number): number { const t = this.tracks.get(id); return t && t.goneAt === Infinity ? Math.max(0, t.cells(t.ref) - t.cells(t.s)) : 0; }
+  behind(id: number): number { const t = this.tracks.get(id); return t && t.goneAt === Infinity ? Math.max(0, t.late()) : 0; }
+}
+
+/** The middle of the way from `s - w` to `s + w`: a corner becomes a wide bend. */
+function middleOf(way: Way, s: number, w: number): { x: number; y: number; angle: number } {
+  if (w < 0.01) return way.at(s);
+  let x = 0, y = 0, angle = 0;
+  for (let k = -3; k <= 3; k++) { const p = way.at(s + w * k / 3.5); x += p.x; y += p.y; angle += p.angle; }
+  return { x: x / 7, y: y / 7, angle: angle / 7 };
+}
+
+/** The height at the place `s`: 0 on the ground, 1 on a motorway. */
+function heightAt(t: Track, s: number): number {
+  let height = 0;
+  for (const [a, b] of t.decks) height = Math.max(height, clamp(Math.min(s - a, b - s) / 0.8, 0, 1));
+  return height;
 }
 
 /** Whether truck `a` at its place `k` ahead would lie in truck `b` at its place `m` ahead. */
@@ -625,9 +713,14 @@ function touch(a: Track, k: number, b: Track, m: number): boolean {
   const dx = b.px[m] - a.px[k], dy = b.py[m] - a.py[k];
   if (dx * dx + dy * dy > 0.44) return false;
   const c = a.pc[k], s = a.ps[k], e = b.pc[m], f = b.ps[m], cos = Math.abs(c * e + s * f), sin = Math.abs(c * f - s * e);
-  const l = LONG + LONG * cos + WIDE * sin, w = WIDE + LONG * sin + WIDE * cos;
+  const L = c * e + s * f > 0.8 ? LONG : CROSS, l = L + L * cos + WIDE * sin, w = WIDE + L * sin + WIDE * cos;
   return Math.abs(dx * c + dy * s) < l && Math.abs(dy * c - dx * s) < w && Math.abs(dx * e + dy * f) < l && Math.abs(dy * e - dx * f) < w;
 }
+
+/** Whether the core holds a truck and it has reached the place where it stops. */
+const idle = (t: Track): boolean => t.car.waiting > 0 && !t.endsHome && !t.halt && t.v < 0.02 && t.s >= t.way.end - t.back - 0.03;
+/** Whether truck `a` drives away from truck `b`. */
+const leaves = (a: Track, b: Track): boolean => (b.px[0] - a.px[0]) * a.pc[0] + (b.py[0] - a.py[0]) * a.ps[0] < 0;
 
 /** Whether truck `b` stands or drives in front of truck `a` on the same lane. */
 function behind(a: Track, b: Track): boolean {
